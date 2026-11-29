@@ -354,19 +354,26 @@ def main():
     args = parser.parse_args()
 
     prop, font = setup_font(resolve_font(args.font))
+    figures = []
+    crossing_table = args.data / "suite1-crossings.csv"
+    if crossing_table.is_file():
+        seeds = read_csv(args.data / "suite1-crossover-seeds.csv")
+        figures.append(("01-static-crossover-drift", draw_fig1_crossover(seeds, read_csv(crossing_table))))
+    summary_table = args.data / "ca-sdps-summary.csv"
+    if summary_table.is_file():
+        summary = read_csv(summary_table)
+        suites = {row["suite"] for row in summary}
+        for suite, name, draw in (
+            ("02-interference", "02-interference-three-metrics", draw_fig2_interference),
+            ("03-ablation", "03-dynamic-and-ablation", draw_fig3_ablation),
+            ("04-joint", "04-fttr-joint-and-sensitivity", draw_fig4_joint),
+        ):
+            if suite in suites:
+                figures.append((name, draw(summary)))
+    if not figures:
+        parser.error(f"No CA-SDPS result tables to plot in {args.data}")
     fig_dir = args.data / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
-
-    s1_seeds = read_csv(args.data / "suite1-crossover-seeds.csv")
-    crossings = read_csv(args.data / "suite1-crossings.csv")
-    summary = read_csv(args.data / "ca-sdps-summary.csv")
-
-    figures = (
-        ("01-static-crossover-drift", draw_fig1_crossover(s1_seeds, crossings)),
-        ("02-interference-three-metrics", draw_fig2_interference(summary)),
-        ("03-dynamic-and-ablation", draw_fig3_ablation(summary)),
-        ("04-fttr-joint-and-sensitivity", draw_fig4_joint(summary)),
-    )
     for name, fig in figures:
         save_figure(fig, name, fig_dir, prop, font)
         print(f"Saved {fig_dir / name}.png and .svg")

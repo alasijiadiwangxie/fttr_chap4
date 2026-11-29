@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 JAR = ROOT / "target/fttr-chap4-0.1.0-SNAPSHOT.jar"
 BASE = ROOT / "configs/pon-final-dba.properties"
-SMOKE = ROOT / "results/reference/pon-smoke-summary.csv"
+SMOKE = ROOT / "tools/fixtures/pon-smoke-summary.csv"
 MODE_KEY = "fiber.uplink.dba.mode"
 TCONT_PREFIX = "fiber.uplink.tcont."
 KINDS = (

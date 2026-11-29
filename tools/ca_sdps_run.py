@@ -10,6 +10,7 @@ import os
 import subprocess
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 from itertools import pairwise
@@ -42,9 +43,8 @@ from verify_c2b1_sinr_per import parse_trace
 from verify_c_phase import endpoint_state, events, packet_inputs
 from verify_d1_mode_control import INITIAL, JAR, audit_switches
 
-OUT_DIR = ROOT / "results/ca-sdps"
 WORK_DIR = ROOT / "target/ca-sdps"
-E5_CROSSOVER_SEEDS = ROOT / "results/reference/e5-static-seeds.csv"
+E5_CROSSOVER_SEEDS = ROOT / "tools/fixtures/e5-static-seeds.csv"
 
 # 双侧 95% Student-t 临界值表（df = n - 1）
 T_CRIT_95 = {
@@ -621,14 +621,21 @@ def main():
     parser.add_argument("--phase", choices=("pilot", "formal"), default="formal")
     parser.add_argument("--jar", type=Path, default=JAR)
     parser.add_argument("--work", type=Path, default=WORK_DIR)
-    parser.add_argument("--output", type=Path, default=OUT_DIR)
+    parser.add_argument("--output", type=Path, help="New experiment directory for final tables")
     parser.add_argument("--workers", type=int, default=min(12, os.cpu_count() or 4))
     parser.add_argument("--batch-size", type=int, default=20)
     args = parser.parse_args()
 
+    if args.output is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S%f")
+        root = args.work if args.phase == "pilot" else ROOT / "results"
+        args.output = root / f"{stamp}-ca-sdps-{args.suite}"
+    try:
+        args.output.mkdir(parents=True)
+    except FileExistsError:
+        parser.error(f"Choose a new experiment directory: {args.output}")
     t0 = monotonic()
     args.work.mkdir(parents=True, exist_ok=True)
-    args.output.mkdir(parents=True, exist_ok=True)
 
     seeds = FORMAL_SEEDS[:2] if args.phase == "pilot" else FORMAL_SEEDS
     scenarios = build_scenarios(args.suite)

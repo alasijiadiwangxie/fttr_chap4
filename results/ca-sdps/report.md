@@ -37,7 +37,7 @@
 ### 2.2 自动化校验与对账结果（全部实测通过）
 
 - **全量 JUnit 测试套件**：仓库全部单元测试与仿真集成测试（含新增 `CaSdpsPolicyTest` 4 项、`CaSdpsSimulationTest` 4 项及同刻干扰边沿回归测试）100% 通过。
-- **跨分支基线对账**：使用 `682324a` 的参考 JAR 运行 `verify_ca_sdps_base.py`，既有策略在包级轨迹、PON 授权与能耗账本上与基线逐项一致。参考 JAR 的用法见 [底座说明](base.md)。
+- **跨分支基线对账**：使用 `682324a` 的参考 JAR 运行 `verify_ca_sdps_base.py`，既有策略在包级轨迹、PON 授权与能耗账本上与基线逐项一致。参考 JAR 的用法见 [底座说明](../../docs/base.md)。
 - **正式仿真逐次硬核查（3,460/3,460 通过）**：
   1. 报文守恒：`generated == delivered_final + dropped_final`，GIANT 恢复模式下 `unsettled_final == 0`；
   2. 配对公平性：同一 `(scenario, seed)` 下所有对照策略的 `input_sha256` 与 `rf_sha256` 100% 相同；
@@ -106,7 +106,16 @@ mvn package
 # 2. 运行底座短场景核查
 python -B tools/verify_ca_sdps_base.py
 
-# 3. 并行复现全部四组正式配对实验并重新生成图表
-python -B tools/ca_sdps_run.py --phase formal --workers 12
-python -B tools/plot_ca_sdps.py
+# 3. 复跑到独立实验包，并在同一包内绘图
+$experiment = "results/$(Get-Date -Format yyyyMMdd-HHmmssfff)-ca-sdps-replay"
+python -B tools/ca_sdps_run.py --phase formal --workers 12 --output $experiment
+python -B tools/plot_ca_sdps.py --data $experiment
+```
+
+单独复跑实验一时，使用新的实验目录。绘图脚本会读取该目录中的静态交叉表，并将图表写到同目录的 `figures/`。该次报告也放在同目录。
+
+```powershell
+$experiment = "results/$(Get-Date -Format yyyyMMdd-HHmmssfff)-experiment-1"
+python -B tools/ca_sdps_run.py --suite 01-crossover --output $experiment
+python -B tools/plot_ca_sdps.py --data $experiment
 ```
