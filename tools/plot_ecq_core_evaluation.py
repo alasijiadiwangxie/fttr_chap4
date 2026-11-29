@@ -11,8 +11,9 @@ from e2_analyze import interval, save
 from e5_design import DUTIES, DUTY_LOADS, E3, FIXED, FORMAL_SEEDS, INTERFERED_BANDS, duty_case
 from pon_experiment_io import ROOT, require
 
-SOURCE = ROOT / "results/e5-interference/02-duty/seeds.csv"
-OUT = ROOT / "results/ecq-core-interference"
+E5_DATA = ROOT / "results/e5-interference"
+SOURCE = E5_DATA / "02-duty/seeds.csv"
+OUT = E5_DATA / "core-metrics"
 POLICIES = {FIXED: "Benchmark", E3: "Proposed"}
 BANDS = {"primary": "主信道", "secondary": "次信道"}
 METRICS = {
@@ -116,7 +117,7 @@ def summarize(records):
     return result
 
 
-def plot(rows, font_path):
+def plot(rows, font_path, output=OUT):
     from matplotlib.ticker import MaxNLocator
 
     from plot_c_phase import plt, resolve_font, save as save_plot, setup_font
@@ -127,7 +128,7 @@ def plot(rows, font_path):
     series = (("benchmark", "Benchmark", "#7B548B", "--", "o", "none", 6.2),
               ("proposed", "Proposed", "#225786", "-", "s", "#225786", 3.7))
     for band in INTERFERED_BANDS:
-        folder = OUT / "figures" / band
+        folder = output / "figures" / band
         folder.mkdir(parents=True, exist_ok=True)
         for load in DUTY_LOADS:
             for metric, (stem, ylabel, _) in METRICS.items():
@@ -152,17 +153,19 @@ def plot(rows, font_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=E5_DATA, help="E5 experiment directory")
     parser.add_argument("--font", type=Path)
     parser.add_argument("--seeds-only", type=Path, metavar="CSV", help="Export the selected E5 seed records without plotting")
     args = parser.parse_args()
-    records = select_records(SOURCE)
+    records = select_records(args.data / "02-duty/seeds.csv")
     if args.seeds_only is not None:
         save(args.seeds_only, records)
         print(f"Exported {len(records)} records from {len(records) // 2} seed pairs.")
         return
     summary = summarize(records)
-    save(OUT / "summary.csv", summary)
-    plot(summary, args.font)
+    output = args.data / "core-metrics"
+    save(output / "summary.csv", summary)
+    plot(summary, args.font, output)
     print(f"Verified {len(records) // 2} seed pairs and generated {len(summary) // len(DUTIES)} figures in PNG and SVG.")
 
 

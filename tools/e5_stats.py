@@ -222,8 +222,9 @@ def linear_sinr(sta_dbm):
     return BASE_SINR_DB - 10 * log10(1 + 10 ** ((sta_dbm - NOISE_DBM) / 10))
 
 
-def export(scenarios, records, timeline, *, crossover_only=False):
+def export(scenarios, records, timeline, *, crossover_only=False, output=None):
     from e5_run import OUT
+    output = OUT if output is None else output
 
     index = by_case(records)
     expected = {(e.case.name, p) for e in scenarios for p in e.policies}
@@ -255,7 +256,7 @@ def export(scenarios, records, timeline, *, crossover_only=False):
     for group, rows in grouped.items():
         if crossover_only and group != "01-crossover":
             continue
-        folder = OUT / group
+        folder = output / group
         save(folder / "seeds.csv", rows)
         save(folder / "summary.csv", summaries[group])
         save(folder / "paired.csv", paired[group])
@@ -263,17 +264,17 @@ def export(scenarios, records, timeline, *, crossover_only=False):
             save(folder / "saving-check.csv", interpretation[group])
     if any(e.case.group == "01-crossover" for e in scenarios):
         curves, crossings, capacity = crossover_stats(records)
-        save(OUT / "01-crossover" / "curve-points.csv", curves)
-        save(OUT / "01-crossover" / "crossings.csv", crossings)
-        save(OUT / "01-crossover" / "saturation.csv", capacity)
+        save(output / "01-crossover" / "curve-points.csv", curves)
+        save(output / "01-crossover" / "crossings.csv", crossings)
+        save(output / "01-crossover" / "saturation.csv", capacity)
     if timeline:
-        save(OUT / "04-joint" / "actual-modes.csv", timeline)
+        save(output / "04-joint" / "actual-modes.csv", timeline)
     settings = [dict(e.case.metadata(), rf_continues_in_drain=e.continue_rf, rf_stop_us=e.rf_stop_us,
                      reference_scenario=e.reference, policies="|".join(e.policies),
                      rf_stages=";".join(f"{r.start_us},{r.end_us},{r.band},{r.duty},{r.intensity}" for r in e.rf_stages))
                 for e in formal()]
-    save(OUT / "scenarios.csv", settings)
-    save(OUT / "interference-levels.csv", [dict(level=level, ap_dbm=ap, sta_dbm=sta, sinr_db=linear_sinr(sta),
+    save(output / "scenarios.csv", settings)
+    save(output / "interference-levels.csv", [dict(level=level, ap_dbm=ap, sta_dbm=sta, sinr_db=linear_sinr(sta),
                                                cca_threshold_dbm=CCA_DBM, cca_busy_when_overlapping_band=ap >= CCA_DBM)
                                           for level, (ap, sta) in RF_LEVELS.items()])
     print(f"E5 exports complete: {sum(len(e.policies) for e in scenarios) * len(FORMAL_SEEDS)} runs", flush=True)

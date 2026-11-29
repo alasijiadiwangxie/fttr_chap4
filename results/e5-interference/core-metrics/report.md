@@ -1,6 +1,6 @@
 # 信道干扰下 ECQ-SDPS 核心性能评价
 
-复用 E5 中满足配置要求的 **270 组配对结果**。比较 31 Mb/s 固定阈值（Benchmark）与冻结的 ECQ-SDPS E3（Proposed）。主、次信道分别画图，0% 干扰点共享同一批无干扰运行。三档负载、五档占空比、十个种子均齐全。[E5 配置与原始统计](e5.md)
+复用 E5 中满足配置要求的 **270 组配对结果**。比较 31 Mb/s 固定阈值（Benchmark）与冻结的 ECQ-SDPS E3（Proposed）。主、次信道分别画图，0% 干扰点共享同一批无干扰运行。三档负载、五档占空比、十个种子均齐全。[E5 配置与原始统计](../report.md)
 
 ## 实验配置
 
@@ -31,8 +31,8 @@
 
 ## 数据与图表
 
-- 540 次运行的逐种子值和复核字段保存在 E5 占空比实验。每条 VO 均值使用 117–667 个成功到达的 VO 报文。三指标目录保留各绘图点的均值和配对区间。 [E5 逐种子原表](../results/e5-interference/02-duty/seeds.csv) · [均值与配对区间](../results/ecq-core-interference/summary.csv)
-- 18 张独立图各有 PNG 与 SVG。同指标、同负载的主/次信道图共用纵轴范围。已核对 540 份参数和六条原始 Java 事件轨迹，并复核全部绘图点和中文图表。[主信道图](../results/ecq-core-interference/figures/primary) · [次信道图](../results/ecq-core-interference/figures/secondary)
+- 540 次运行的逐种子值和复核字段保存在 E5 占空比实验。每条 VO 均值使用 117–667 个成功到达的 VO 报文。三指标目录保留各绘图点的均值和配对区间。 [E5 逐种子原表](../02-duty/seeds.csv) · [均值与配对区间](summary.csv)
+- 18 张独立图各有 PNG 与 SVG。同指标、同负载的主/次信道图共用纵轴范围。已核对 540 份参数和六条原始 Java 事件轨迹，并复核全部绘图点和中文图表。[主信道图](figures/primary) · [次信道图](figures/secondary)
 
 在仓库根目录的 Python 环境中，使用 Matplotlib 执行以下命令。Windows 默认选用微软雅黑，可通过 `--font` 指定中文字体。脚本读取 E5 的逐种子 CSV 生成本报告对应的数据和图表。
 

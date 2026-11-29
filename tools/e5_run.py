@@ -7,6 +7,7 @@ import os
 import subprocess
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from statistics import mean
@@ -29,6 +30,7 @@ from verify_d1_mode_control import JAR
 
 WORK = ROOT / "target/e5-interference"
 OUT = ROOT / "results/e5-interference"
+FROZEN_TUNING = ROOT / "tools/fixtures/e5-threshold-calibration.csv"
 VOLUME_TOLERANCE = 0.01
 PRIORITY_MARGIN_PP = 1.0
 
@@ -192,14 +194,14 @@ def calibrate(rows):
     return scores
 
 
-def frozen_tuning(path=OUT / "threshold-calibration.csv"):
+def frozen_tuning(path=FROZEN_TUNING):
     chosen = {r["family"]: r["policy"] for r in read_rows(path) if str(r["selected"]) == "True"}
     fixed = 31 if chosen["fixed"] == FIXED else int(chosen["fixed"].split("-")[1])
     lower, upper = map(int, chosen["hysteresis"].split("-")[1:])
     return dict(fixed=fixed, lower=lower, upper=upper)
 
 
-def replay(suite, workers, runner, version, tuning=None):
+def replay(suite, workers, runner, version, tuning=None, *, output=OUT):
     selected = tuple(training() if suite == "calibration" else formal())
     if suite == "crossover":
         selected = tuple(e for e in selected if e.policies == STATIC)
@@ -220,25 +222,37 @@ def replay(suite, workers, runner, version, tuning=None):
                 print(f"E5 {suite}: completed and audited {i}/{total}, {monotonic() - start:.1f}s", flush=True)
     if suite == "calibration":
         results = calibrate(records)
-        save(OUT / "threshold-calibration.csv", results)
-        save(OUT / "calibration-seeds.csv", [r for r in records if (r["sfu_id"], r["direction"]) == ("ALL", "BOTH")
+        save(output / "threshold-calibration.csv", results)
+        save(output / "calibration-seeds.csv", [r for r in records if (r["sfu_id"], r["direction"]) == ("ALL", "BOTH")
                                                and r["ac"] in ("ALL", "VO", "VI")])
-        print(f"E5 frozen thresholds: {frozen_tuning()}", flush=True)
+        print(f"E5 frozen thresholds: {frozen_tuning(output / 'threshold-calibration.csv')}", flush=True)
         return
     from e5_stats import export
 
-    export(selected, records, intervals, crossover_only=suite == "crossover")
+    export(selected, records, intervals, crossover_only=suite == "crossover", output=output)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("all", "calibration", "crossover", "formal"), default="all")
     parser.add_argument("--workers", type=int, default=9)
+    parser.add_argument("--output", type=Path, help="New experiment directory for final tables")
     args = parser.parse_args()
     require(args.workers > 0, "At least one worker is required")
+    if args.output is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S%f")
+        args.output = OUT.parent / f"{stamp}-e5-{args.suite}"
+    try:
+        args.output.mkdir(parents=True)
+    except FileExistsError:
+        parser.error(f"Choose a new experiment directory: {args.output}")
     runner, version = compile_runner()
+    calibration = args.output / "threshold-calibration.csv"
     if args.suite in ("all", "calibration"):
-        replay("calibration", args.workers, runner, version)
+        replay("calibration", args.workers, runner, version, output=args.output)
+    elif args.suite == "formal":
+        calibration.write_bytes(FROZEN_TUNING.read_bytes())
     if args.suite in ("all", "formal", "crossover"):
         suite = "formal" if args.suite == "all" else args.suite
-        replay(suite, args.workers, runner, version, frozen_tuning() if suite != "crossover" else None)
+        tuning = frozen_tuning(calibration) if suite != "crossover" else None
+        replay(suite, args.workers, runner, version, tuning, output=args.output)

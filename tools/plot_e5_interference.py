@@ -189,24 +189,30 @@ def timeline(rows, tuning):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=OUT, help="E5 experiment directory")
     parser.add_argument("--font", type=Path)
     args = parser.parse_args()
     font_properties, font = setup_font(resolve_font(args.font))
     plt.rcParams.update({"svg.hashsalt": "e5-interference", "axes.grid.axis": "y", "figure.titlesize": 15})
-    tuning = frozen_tuning()
-    cross = OUT / "01-crossover"
-    main_groups = ("02-duty", "03-intensity", "04-joint")
-    index = summary_index([r for group in main_groups for r in read_csv(OUT / group / "summary.csv")])
-    cohort = pair_index(read_csv(OUT / "02-duty" / "paired.csv"))
-    figures = (
-        ("01-power-crossover", crossover(read_csv(cross / "curve-points.csv"), read_csv(cross / "crossings.csv"))),
-        ("02-duty-savings", duty(cohort, tuning)),
-        ("03-intensity-energy", intensity(index, read_csv(OUT / "interference-levels.csv"), tuning)),
-        ("04-throughput-backlog", volume(index, tuning)),
-        ("05-priority-qos", priorities(index, tuning)),
-        ("06-actual-mode-timeline", timeline(read_csv(OUT / "04-joint" / "actual-modes.csv"), tuning)),
-    )
-    folder = OUT / "figures"
+    cross = args.data / "01-crossover"
+    figures = []
+    if (cross / "crossings.csv").is_file():
+        figures.append(("01-power-crossover", crossover(read_csv(cross / "curve-points.csv"), read_csv(cross / "crossings.csv"))))
+    if (args.data / "02-duty/paired.csv").is_file():
+        tuning = frozen_tuning(args.data / "threshold-calibration.csv")
+        main_groups = ("02-duty", "03-intensity", "04-joint")
+        index = summary_index([r for group in main_groups for r in read_csv(args.data / group / "summary.csv")])
+        cohort = pair_index(read_csv(args.data / "02-duty/paired.csv"))
+        figures.extend((
+            ("02-duty-savings", duty(cohort, tuning)),
+            ("03-intensity-energy", intensity(index, read_csv(args.data / "interference-levels.csv"), tuning)),
+            ("04-throughput-backlog", volume(index, tuning)),
+            ("05-priority-qos", priorities(index, tuning)),
+            ("06-actual-mode-timeline", timeline(read_csv(args.data / "04-joint/actual-modes.csv"), tuning)),
+        ))
+    if not figures:
+        parser.error(f"No E5 result tables to plot in {args.data}")
+    folder = args.data / "figures"
     folder.mkdir(parents=True, exist_ok=True)
     for name, fig in figures:
         save(fig, name, folder, font_properties, font)
