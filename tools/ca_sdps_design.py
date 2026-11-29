@@ -150,7 +150,7 @@ def build_scenarios(selected_suite: str = "all") -> list[Scenario]:
     scenarios: list[Scenario] = []
 
     # 1. 实验一补充：次信道隐蔽接收端误包（secondary-per）下的静态交叉右移扫描
-    # （无干扰 / 主信道强 CCA / 次信道强 CCA / 宽带强 CCA 直接复用并复核 results/e5-interference/01-crossover，并附加抽样实跑对账）
+    # 无干扰、主信道、次信道和宽带强 CCA 复用 E5 参考样本，并用少量新仿真对账。
     if selected_suite in ("all", "01-crossover"):
         for check_band, check_load in (("clear", 20), ("secondary", 20)):
             duty = 0 if check_band == "clear" else 35

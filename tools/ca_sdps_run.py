@@ -44,7 +44,7 @@ from verify_d1_mode_control import INITIAL, JAR, audit_switches
 
 OUT_DIR = ROOT / "results/ca-sdps"
 WORK_DIR = ROOT / "target/ca-sdps"
-E5_CROSSOVER_SEEDS = ROOT / "results/e5-interference/01-crossover/seeds.csv"
+E5_CROSSOVER_SEEDS = ROOT / "results/reference/e5-static-seeds.csv"
 
 # 双侧 95% Student-t 临界值表（df = n - 1）
 T_CRIT_95 = {

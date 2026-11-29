@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 JAR = ROOT / "target/fttr-chap4-0.1.0-SNAPSHOT.jar"
 BASE = ROOT / "configs/pon-final-dba.properties"
-SMOKE = ROOT / "results/pon-final/smoke-summary.csv"
+SMOKE = ROOT / "results/reference/pon-smoke-summary.csv"
 MODE_KEY = "fiber.uplink.dba.mode"
 TCONT_PREFIX = "fiber.uplink.tcont."
 KINDS = (
@@ -92,7 +92,7 @@ def run_cases(jar: Path) -> list[dict]:
             config = BASE if mode == "giant-complete" else variant(mode, directory)
             cases.append(simulate(jar, mode, config, 2, 10, event))
     cases.append(simulate(jar, "infeasible-sla",
-                          ROOT / "results/pon-giant-completion/configs/infeasible-sla.properties", 0, 0))
+                          ROOT / "configs/pon-infeasible-sla.properties", 0, 0))
     return cases
 
 

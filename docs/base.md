@@ -11,7 +11,7 @@
 | GIANT 授权恢复 | `fiber.uplink.dba.mode=giant-complete-recovery`，从 `b20968f` 移植。相关在途预算结算后重新判断有效需求，避免反复预约不足以装载整包的剩余额度。 |
 | 只读 C3 预测 | 启用 `wifi.ap.observation.enabled=true`、`wifi.ap.prediction.enabled=true` 和 `wifi.ap.prediction.model=revised`。用 `wifi.ap.observation.period.us=5000` 和 `wifi.ap.prediction.window.us=5000` 设置采样周期和向前预测的时长。外部干扰启用且 `wifi.channel.passive.enabled=true` 时，`WIFI_AP_CCA_HISTORY` 记录主信道和宽带最近 5 ms 的忙时、覆盖、新鲜度与估计区间。忙时统计逻辑源自 `b20968f`。 |
 
-按流量切换采用 5 ms 周期和 0.25 的 EWMA 权重。功率可通过六项配置覆盖，两个配置片段分别给出论文参考功率与 B3 初始研究功率，使用时把所选片段的参数合入场景配置。 [参考功率](../../configs/e5-paper-power.properties) · [B3 功率](../../configs/e5-b3-power.properties)
+按流量切换采用 5 ms 周期和 0.25 的 EWMA 权重。功率可通过六项配置覆盖，两个配置片段分别给出论文参考功率与 B3 初始研究功率，使用时把所选片段的参数合入场景配置。 [参考功率](../configs/e5-paper-power.properties) · [B3 功率](../configs/e5-b3-power.properties)
 
 当前 C3 能比较两档的短窗服务预测。后续 CA-SDPS 预测将使用队列加 5 ms 预估到达作为共同需求，分别算容量、成功交付和未完成业务，再把排空能耗与切换开销算到同一结束时刻。本交付的切换策略仍由表中的基线规则决定。
 
@@ -32,9 +32,9 @@
 
 ## 保留数据与复现
 
-- 保留 PON 最终验收、EDCA 综合结果、A-MPDU 部分确认轨迹和 PON 不可行保障配置。 [PON 验收](../pon/PON_DBA_Final_Review.md) · [EDCA 结果](../../results/edca-acceptance) · [聚合轨迹](../../results/b6-ampdu/ampdu-event-trace.csv)
-- 从 `682324a` 保留 E5 的静态交叉原始种子结果、汇总、原图、干扰强度和阈值标定。参考功率下，无干扰交点约 20.91 Mb/s，强次信道干扰场景约 17.63 Mb/s。这些数据来自 E5 静态模式，适合继续核对交叉机理。E5 的历史重放工具在 `ecq-sdps`。 [静态交叉结果](../../results/e5-interference/01-crossover) · [原图](../../results/e5-interference/figures/01-power-crossover.svg) · [标定](../../results/e5-interference/threshold-calibration.csv)
-- D1 及之前的阶段材料可在 `3ce93c2` 查阅，后续 ECQ-SDPS 材料可在 `ecq-sdps` 的提交历史查阅。
+- PON 基础模型和 EDCA 验收见 `main`。本分支保留本地 PON 回归基准、不可行 SLA 配置和 GIANT 恢复配置说明。 [PON 模型](https://github.com/alasijiadiwangxie/fttr_chap4/blob/main/docs/pon/PON_DBA_Model.md) · [PON 回归基准](../results/reference/pon-smoke-summary.csv) · [不可行 SLA 配置](../configs/pon-infeasible-sla.properties)
+- 实验一复用 E5 的全网静态样本。参考功率下，无干扰交点约 20.91 Mb/s，强次信道干扰场景约 17.63 Mb/s。完整 E5 表格和图表保存在 `ecq-sdps`。 [复现使用的参考样本](../results/reference/e5-static-seeds.csv) · [CA-SDPS 最终实验](evaluation.md)
+- D1 及之前的阶段材料可在 `3ce93c2` 查阅，整理前的底座图表与完整 E5 副本可在 `b694e3c` 查阅。
 
 在本仓库根目录运行，生成的配置和逐事件日志位于 `target/ca-sdps-base`。
 
