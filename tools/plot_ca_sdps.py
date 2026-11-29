@@ -76,8 +76,6 @@ def setup_font(path: Path):
     plt.rcParams.update({
         "font.family": [prop.get_name()],
         "axes.unicode_minus": False,
-        "svg.fonttype": "path",
-        "svg.hashsalt": "fttr-ca-sdps",
         "savefig.facecolor": "white",
         "font.size": 10,
         "axes.spines.top": False,
@@ -107,7 +105,6 @@ def save_figure(fig, name: str, out_dir: Path, prop, font):
         node.set_fontsize(sz)
         node.set_fontweight(wt)
     fig.savefig(out_dir / f"{name}.png", dpi=320, metadata={"Software": "FTTR CA-SDPS"})
-    fig.savefig(out_dir / f"{name}.svg", metadata={"Date": None})
     plt.close(fig)
 
 
@@ -354,12 +351,13 @@ def main():
     args = parser.parse_args()
 
     prop, font = setup_font(resolve_font(args.font))
+    data = args.data / "csv"
     figures = []
-    crossing_table = args.data / "suite1-crossings.csv"
+    crossing_table = data / "suite1-crossings.csv"
     if crossing_table.is_file():
-        seeds = read_csv(args.data / "suite1-crossover-seeds.csv")
+        seeds = read_csv(data / "suite1-crossover-seeds.csv")
         figures.append(("01-static-crossover-drift", draw_fig1_crossover(seeds, read_csv(crossing_table))))
-    summary_table = args.data / "ca-sdps-summary.csv"
+    summary_table = data / "ca-sdps-summary.csv"
     if summary_table.is_file():
         summary = read_csv(summary_table)
         suites = {row["suite"] for row in summary}
@@ -372,11 +370,11 @@ def main():
                 figures.append((name, draw(summary)))
     if not figures:
         parser.error(f"No CA-SDPS result tables to plot in {args.data}")
-    fig_dir = args.data / "figures"
+    fig_dir = args.data / "figure"
     fig_dir.mkdir(parents=True, exist_ok=True)
     for name, fig in figures:
         save_figure(fig, name, fig_dir, prop, font)
-        print(f"Saved {fig_dir / name}.png and .svg")
+        print(f"Saved {fig_dir / name}.png")
 
 
 if __name__ == "__main__":

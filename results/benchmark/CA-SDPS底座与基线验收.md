@@ -11,7 +11,7 @@
 | GIANT 授权恢复 | `fiber.uplink.dba.mode=giant-complete-recovery`，从 `b20968f` 移植。相关在途预算结算后重新判断有效需求，避免反复预约不足以装载整包的剩余额度。 |
 | 只读 C3 预测 | 启用 `wifi.ap.observation.enabled=true`、`wifi.ap.prediction.enabled=true` 和 `wifi.ap.prediction.model=revised`。用 `wifi.ap.observation.period.us=5000` 和 `wifi.ap.prediction.window.us=5000` 设置采样周期和向前预测的时长。外部干扰启用且 `wifi.channel.passive.enabled=true` 时，`WIFI_AP_CCA_HISTORY` 记录主信道和宽带最近 5 ms 的忙时、覆盖、新鲜度与估计区间。忙时统计逻辑源自 `b20968f`。 |
 
-按流量切换采用 5 ms 周期和 0.25 的 EWMA 权重。功率可通过六项配置覆盖，两个配置片段分别给出论文参考功率与 B3 初始研究功率，使用时把所选片段的参数合入场景配置。 [参考功率](../configs/e5-paper-power.properties) · [B3 功率](../configs/e5-b3-power.properties)
+按流量切换采用 5 ms 周期和 0.25 的 EWMA 权重。功率可通过六项配置覆盖，两个配置片段分别给出论文参考功率与 B3 初始研究功率，使用时把所选片段的参数合入场景配置。 [参考功率](../../configs/e5-paper-power.properties) · [B3 功率](../../configs/e5-b3-power.properties)
 
 当前 C3 能比较两档的短窗服务预测。后续 CA-SDPS 预测将使用队列加 5 ms 预估到达作为共同需求，分别算容量、成功交付和未完成业务，再把排空能耗与切换开销算到同一结束时刻。本交付的切换策略仍由表中的基线规则决定。
 
@@ -32,8 +32,8 @@
 
 ## 保留数据与复现
 
-- PON 基础模型和 EDCA 验收见 `main`。本分支保留本地 PON 回归基准、不可行 SLA 配置和 GIANT 恢复配置说明。 [PON 模型](https://github.com/alasijiadiwangxie/fttr_chap4/blob/main/docs/pon/PON_DBA_Model.md) · [PON 回归基准](../tools/fixtures/pon-smoke-summary.csv) · [不可行 SLA 配置](../configs/pon-infeasible-sla.properties)
-- 实验一复用 E5 的 2,080 条全网静态样本。参考功率下，无干扰交点约 20.91 Mb/s，强次信道干扰场景约 17.63 Mb/s。完整 E5 表格和图表保存在 `ecq-sdps`。 [复现使用的参考样本](../tools/fixtures/e5-static-seeds.csv) · [原始 E5 静态数据](https://github.com/alasijiadiwangxie/fttr_chap4/blob/4b39466527945da53fb2f1fd53c939f5f9b2afb1/results/e5-interference/01-crossover/seeds.csv) · [CA-SDPS 最终实验](../results/ca-sdps/CA-SDPS信道干扰与节能评估.md)
+- PON 基础模型和 EDCA 验收见 `main`。本分支保留本地 PON 回归基准、不可行 SLA 配置和 GIANT 恢复配置说明。 [PON 模型](https://github.com/alasijiadiwangxie/fttr_chap4/blob/main/docs/pon/PON_DBA_Model.md) · [PON 回归基准](csv/pon-smoke-summary.csv) · [不可行 SLA 配置](../../configs/pon-infeasible-sla.properties)
+- 实验一复用 E5 的 2,080 条全网静态样本。参考功率下，无干扰交点约 20.91 Mb/s，强次信道干扰场景约 17.63 Mb/s。完整 E5 表格和图表保存在 `ecq-sdps`。 [复现使用的参考样本](csv/e5-static-seeds.csv) · [原始 E5 静态数据](https://github.com/alasijiadiwangxie/fttr_chap4/blob/4b39466527945da53fb2f1fd53c939f5f9b2afb1/results/e5-interference/01-crossover/seeds.csv) · [CA-SDPS 最终实验](../ca-sdps/CA-SDPS信道干扰与节能评估.md)
 - D1 及之前的阶段材料可在 `3ce93c2` 查阅，整理前的底座图表与完整 E5 副本可在 `b694e3c` 查阅。
 
 在本仓库根目录运行，生成的配置和逐事件日志位于 `target/ca-sdps-base`。

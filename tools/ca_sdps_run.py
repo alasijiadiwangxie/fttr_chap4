@@ -10,7 +10,6 @@ import os
 import subprocess
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 from itertools import pairwise
@@ -36,7 +35,7 @@ from ca_sdps_design import (
     interference_pulses,
     packet_fixture,
 )
-from pon_experiment_io import ROOT, require, write_csv
+from pon_experiment_io import ROOT, create_experiment_directory, require, write_csv
 from run_b4_ap_switch import STATES, by_summary, trace_durations, watts_times_ns
 from verify_c1_ap_observation import time_ns, write_properties
 from verify_c2b1_sinr_per import parse_trace
@@ -44,7 +43,7 @@ from verify_c_phase import endpoint_state, events, packet_inputs
 from verify_d1_mode_control import INITIAL, JAR, audit_switches
 
 WORK_DIR = ROOT / "target/ca-sdps"
-E5_CROSSOVER_SEEDS = ROOT / "tools/fixtures/e5-static-seeds.csv"
+E5_CROSSOVER_SEEDS = ROOT / "results/benchmark/csv/e5-static-seeds.csv"
 
 # 双侧 95% Student-t 临界值表（df = n - 1）
 T_CRIT_95 = {
@@ -626,14 +625,13 @@ def main():
     parser.add_argument("--batch-size", type=int, default=20)
     args = parser.parse_args()
 
-    if args.output is None:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S%f")
-        root = args.work if args.phase == "pilot" else ROOT / "results"
-        args.output = root / f"{stamp}-ca-sdps-{args.suite}"
+    root = args.work if args.phase == "pilot" else ROOT / "results"
     try:
-        args.output.mkdir(parents=True)
+        experiment = create_experiment_directory(root, args.output)
     except FileExistsError:
         parser.error(f"Choose a new experiment directory: {args.output}")
+    output = experiment / "csv"
+    output.mkdir()
     t0 = monotonic()
     args.work.mkdir(parents=True, exist_ok=True)
 
@@ -667,8 +665,8 @@ def main():
         audit_rows = [r for r in all_rows if r["suite"] == "01-crossover-audit"]
         sec_per_rows = [r for r in all_rows if r["suite"] == "01-crossover"]
         s1_seeds, s1_crossings = build_suite1_crossover(audit_rows, sec_per_rows)
-        write_csv(args.output / "suite1-crossover-seeds.csv", tuple(s1_seeds[0].keys()), s1_seeds)
-        write_csv(args.output / "suite1-crossings.csv", CROSSING_COLUMNS, s1_crossings)
+        write_csv(output / "suite1-crossover-seeds.csv", tuple(s1_seeds[0].keys()), s1_seeds)
+        write_csv(output / "suite1-crossings.csv", CROSSING_COLUMNS, s1_crossings)
         print("Suite 1 static crossovers:", flush=True)
         for c in s1_crossings:
             print(f"  {c['rf']:14s}: crossover={c['crossover_mbps']} Mb/s "
@@ -678,9 +676,9 @@ def main():
     online_rows = [r for r in all_rows if r["suite"] in ("02-interference", "03-ablation", "04-joint")]
     if online_rows:
         summaries, paired = summarize_and_pair(online_rows)
-        write_csv(args.output / "ca-sdps-seeds.csv", SEED_COLUMNS, online_rows)
-        write_csv(args.output / "ca-sdps-summary.csv", SUMMARY_COLUMNS, summaries)
-        write_csv(args.output / "ca-sdps-paired.csv", PAIRED_COLUMNS, paired)
+        write_csv(output / "ca-sdps-seeds.csv", SEED_COLUMNS, online_rows)
+        write_csv(output / "ca-sdps-summary.csv", SUMMARY_COLUMNS, summaries)
+        write_csv(output / "ca-sdps-paired.csv", PAIRED_COLUMNS, paired)
 
     manifest = {
         "suite": args.suite,
@@ -690,10 +688,10 @@ def main():
         "wall_seconds": round(monotonic() - t0, 2),
         "jar_sha256": sha256(args.jar.read_bytes()).hexdigest(),
     }
-    (args.output / "experiment-manifest.json").write_text(
+    (output / "experiment-manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"Done: {len(jobs)} runs verified and exported to {args.output} in {monotonic() - t0:.1f}s.", flush=True)
+    print(f"Done: {len(jobs)} runs verified and exported to {experiment} in {monotonic() - t0:.1f}s.", flush=True)
 
 
 if __name__ == "__main__":

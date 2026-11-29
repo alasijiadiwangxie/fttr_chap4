@@ -37,7 +37,7 @@
 ### 2.2 自动化校验与对账结果（全部实测通过）
 
 - **全量 JUnit 测试套件**：仓库全部单元测试与仿真集成测试（含新增 `CaSdpsPolicyTest` 4 项、`CaSdpsSimulationTest` 4 项及同刻干扰边沿回归测试）100% 通过。
-- **跨分支基线对账**：使用 `682324a` 的参考 JAR 运行 `verify_ca_sdps_base.py`，既有策略在包级轨迹、PON 授权与能耗账本上与基线逐项一致。参考 JAR 的用法见 [底座说明](../../docs/base.md)。
+- **跨分支基线对账**：使用 `682324a` 的参考 JAR 运行 `verify_ca_sdps_base.py`，既有策略在包级轨迹、PON 授权与能耗账本上与基线逐项一致。参考 JAR 的用法见 [底座说明](../benchmark/CA-SDPS底座与基线验收.md)。
 - **正式仿真逐次硬核查（3,460/3,460 通过）**：
   1. 报文守恒：`generated == delivered_final + dropped_final`，GIANT 恢复模式下 `unsettled_final == 0`；
   2. 配对公平性：同一 `(scenario, seed)` 下所有对照策略的 `input_sha256` 与 `rf_sha256` 100% 相同；
@@ -48,7 +48,7 @@
 
 ## 3. 四组核心实验关键数据汇总（10 种子均值 ± 95% CI）
 
-### 3.1 实验一：干扰下的静态功率交叉点测定（`results/ca-sdps/suite1-crossings.csv`）
+### 3.1 实验一：干扰下的静态功率交叉点测定（`csv/suite1-crossings.csv`）
 
 | 无线信道条件 | LCM 最大有效吞吐 (Mb/s) | HCM 最大有效吞吐 (Mb/s) | 实测功率交叉点 $G^*$ (Mb/s) | Bootstrap 95% CI (Mb/s) | 相对无干扰漂移量 $\Delta G^*$ (Mb/s) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -58,7 +58,7 @@
 | **次信道强干扰（`secondary`, CCA 35%）** | 70.46 | 100.35 | **17.63** | $[17.55,\ 17.72]$ | **$-3.29$（显著左移）** |
 | **次信道隐蔽误包（`secondary-per`）** | 70.41 | 84.43 | **30.47** | $[30.23,\ 30.76]$ | **$+9.56$（显著右移）** |
 
-### 3.2 实验二～四代表性场景三大核心指标对比（`results/ca-sdps/ca-sdps-paired.csv`）
+### 3.2 实验二～四代表性场景三大核心指标对比（`csv/ca-sdps-paired.csv`）
 
 | 实验组与代表场景 | 对照基线 | CA-SDPS $E_{\text{complete}}$ (J) | 基线 $E_{\text{complete}}$ (J) | 配对相对节能率 (%) | CA-SDPS vs 基线 Goodput (Mb/s) | CA-SDPS vs 基线 平均时延 $\bar{D}_{\text{e2e}}$ (ms) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -84,12 +84,12 @@
 
 ## 4. 生成结果文件与图表索引
 
-- **统计数据表（`results/ca-sdps/`）**：
+- **统计数据与复现清单（`csv/`）**：
   - `suite1-crossover-seeds.csv`、`suite1-crossings.csv`：实验一五类信道条件逐种子静态扫描与交叉点 Bootstrap 置信区间。
   - `ca-sdps-seeds.csv`：实验二～四全部 3,020 次在线对比与消融实验逐种子原始对账记录。
   - `ca-sdps-summary.csv`：各场景 $\times$ 策略的三大核心指标均值、95% CI 及机理诊断统计。
   - `ca-sdps-paired.csv`：`CA-SDPS` 相对全部基线及消融变体的逐种子配对差值与有效节能判定表。
-- **核心学术图表（`results/ca-sdps/figures/`，均提供 320 DPI `.png` 与矢量 `.svg`）**：
+- **核心学术图表（`figure/`，均提供 320 DPI `.png` 与矢量 `.svg`）**：
   1. `01-static-crossover-drift.{png,svg}`：静态功率差曲线、时延–吞吐饱和曲线与交叉点 $G^*$ 双向漂移实证图。
   2. `02-interference-three-metrics.{png,svg}`：干扰占空比扫描与隐蔽次信道误包下的三大核心指标对比图。
   3. `03-dynamic-and-ablation.{png,svg}`：动态波动流量与三模块正交消融实验三指标对比图。
@@ -107,15 +107,15 @@ mvn package
 python -B tools/verify_ca_sdps_base.py
 
 # 3. 复跑到独立实验包，并在同一包内绘图
-$experiment = "results/$(Get-Date -Format yyyyMMdd-HHmmssfff)-ca-sdps-replay"
+$experiment = "results/261129实验1"
 python -B tools/ca_sdps_run.py --phase formal --workers 12 --output $experiment
 python -B tools/plot_ca_sdps.py --data $experiment
 ```
 
-单独复跑实验一时，使用新的实验目录。绘图脚本会读取该目录中的静态交叉表，并将图表写到同目录的 `figures/`。该次报告也放在同目录。
+单独复跑实验一时，使用新的实验目录。绘图脚本读取 `csv/` 中的静态交叉表，并把图表写到同一实验包的 `figure/`。该次报告也放在实验目录下。省略 `--output` 可按当天日期自动分配序号。
 
 ```powershell
-$experiment = "results/$(Get-Date -Format yyyyMMdd-HHmmssfff)-experiment-1"
+$experiment = "results/261129实验2"
 python -B tools/ca_sdps_run.py --suite 01-crossover --output $experiment
 python -B tools/plot_ca_sdps.py --data $experiment
 ```
