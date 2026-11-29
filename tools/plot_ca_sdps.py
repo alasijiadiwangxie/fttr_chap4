@@ -395,15 +395,16 @@ def draw_fig5_paper_crossover(
         ax.set_title(title, fontweight="bold")
         ax.legend(loc="upper left", fontsize=8.1, frameon=True)
 
-    plot_fig2a_panel(ax_def, "ba24-mpdu8", "(a) 仿 Fig. 2(a)：BA 24 Mb/s, A-MPDU<=8（当前默认 MAC）")
-    plot_fig2a_panel(ax_ba6, "ba6-agg64", "(b) 仿 Fig. 2(a)：BA 6 Mb/s, A-MPDU<=64 (64 KB)")
+    plot_fig2a_panel(ax_def, "ba24-mpdu8", "(a) 仿 Fig. 2(a)：100-1500 B 固定间隔（BA 24M, A-MPDU<=8）")
+    plot_fig2a_panel(ax_ba6, "ba24-mpdu8-poisson", "(b) 仿 Fig. 2(a)：100-1500 B 泊松到达（BA 24M, A-MPDU<=8）")
 
     # 子图 (c)：单一包长实测插值交点随包长变化（小包区标注无交点原因）
     variant_styles = (
-        ("ba24-mpdu8", "#0072b2", "-", "o", "BA 24M + A-MPDU<=8"),
-        ("ba24-agg64", "#009e73", "--", "s", "BA 24M + A-MPDU<=64"),
-        ("ba6-mpdu8", "#d95f02", "-", "^", "BA 6M + A-MPDU<=8"),
-        ("ba6-agg64", "#c1121f", "--", "D", "BA 6M + A-MPDU<=64"),
+        ("ba24-mpdu8", "#0072b2", "-", "o", "BA 24M 周期 (<=8)"),
+        ("ba24-mpdu8-poisson", "#cc79a7", "-", "P", "BA 24M 泊松 (<=8)"),
+        ("ba24-agg64", "#009e73", "--", "s", "BA 24M 周期 (<=64)"),
+        ("ba6-mpdu8", "#d95f02", "-", "^", "BA 6M 周期 (<=8)"),
+        ("ba6-agg64", "#c1121f", "--", "D", "BA 6M 周期 (<=64)"),
     )
     sizes_sorted = sorted({int(r["packet_bytes"]) for r in p_sizes})
     ax_size.axvspan(80, 420, color="#edf2f4", alpha=0.85, zorder=0)
@@ -424,11 +425,11 @@ def draw_fig5_paper_crossover(
     ax_size.axhline(20.91, color="#2b2d42", linestyle="-.", linewidth=1.1, alpha=0.8, label="E5 1500B 泊松 (20.91 Mb/s)")
     ax_size.set_xticks(sizes_sorted)
     ax_size.set_xlim(60, 1560)
-    ax_size.set_ylim(17.5, 55.5)
+    ax_size.set_ylim(17.5, 57.0)
     ax_size.set_xlabel("应用层载荷包长（Bytes）")
     ax_size.set_ylabel("单包长实测插值交叉点（Mb/s）")
     ax_size.set_title("(c) 单一包长下的实测交叉点（500-1500 B）", fontweight="bold")
-    ax_size.legend(loc="upper right", fontsize=8.0, ncols=2, frameon=True)
+    ax_size.legend(loc="upper right", fontsize=7.8, ncols=2, frameon=True)
 
     # 子图 (d)：从 E5 (20.91 Mb/s) 到论文 ~31 Mb/s 的逐步因素归因对比（使用全样本合并回归）
     bars: list[tuple[str, float, float, float, str]] = []
@@ -439,12 +440,13 @@ def draw_fig5_paper_crossover(
     s1500 = size_index.get(("ba24-mpdu8", 1500))
     if s1500 and s1500["interp_crossover_mbps"] != "":
         v = float(s1500["interp_crossover_mbps"])
-        bars.append(("2. 改固定包间隔\n(1500B 周期, BA 24M, <=8)", v, 0.0, 0.0, "#5c6b73"))
+        bars.append(("2. 仅改固定包间隔\n(1500B 周期, BA 24M, <=8)", v, 0.0, 0.0, "#5c6b73"))
     for vkey, lbl, col in (
-        ("ba24-mpdu8", "3. 混合包长全样本回归\n(100-1500B, BA 24M, <=8)", "#0072b2"),
-        ("ba24-agg64", "4. 放宽聚合上限\n(100-1500B, BA 24M, <=64)", "#009e73"),
-        ("ba6-mpdu8", "5. 放慢确认帧速率\n(100-1500B, BA 6M, <=8)", "#d95f02"),
-        ("ba6-agg64", "6. 慢确认 + 宽聚合\n(100-1500B, BA 6M, <=64)", "#c1121f"),
+        ("ba24-mpdu8-poisson", "3. 仅改多包长回归\n(100-1500B 泊松, BA 24M, <=8)", "#cc79a7"),
+        ("ba24-mpdu8", "4. 多包长 + 固定间隔\n(100-1500B 周期, BA 24M, <=8)", "#0072b2"),
+        ("ba24-agg64", "5. 放宽聚合上限\n(100-1500B 周期, BA 24M, <=64)", "#009e73"),
+        ("ba6-mpdu8", "6. 放慢确认帧速率\n(100-1500B 周期, BA 6M, <=8)", "#d95f02"),
+        ("ba6-agg64", "7. 慢确认 + 宽聚合\n(100-1500B 周期, BA 6M, <=64)", "#c1121f"),
     ):
         fr = fit_index.get((vkey, "all_points"))
         if fr and fr["crossover_mbps"] != "":

@@ -80,15 +80,16 @@ FROZEN_HYST_UPPER_MBPS = 33
 # 实验一补充次信道隐蔽误包静态扫描负载点（Mbps）
 SEC_PER_CROSS_LOADS = (5, 10, 15, 18, 20, 22, 25, 28, 31, 34, 37, 40, 45, 50, 55, 60, 65, 70, 80, 90)
 
-# 实验五：对标论文 Fig. 2(a) 的固定包间隔 × 多包长静态扫描网格与敏感性配置
+# 实验五：对标论文 Fig. 2(a) 的多包长静态扫描网格（周期 vs 泊松）与 BA/A-MPDU 敏感性配置
 PAPER_PACKET_BYTES = (100, 300, 500, 700, 900, 1_100, 1_300, 1_500)
 PAPER_INTERVAL_US = (90, 160, 230, 300, 375, 450, 525, 600)
 PAPER_VARIANTS = (
-    # (variant_key, ack_rate_mbps, ampdu_max_mpdus, ampdu_max_bytes)
-    ("ba24-mpdu8", 24, 8, 65_535),
-    ("ba24-agg64", 24, 64, 65_535),
-    ("ba6-mpdu8", 6, 8, 65_535),
-    ("ba6-agg64", 6, 64, 65_535),
+    # (variant_key, arrival_mode, ack_rate_mbps, ampdu_max_mpdus, ampdu_max_bytes)
+    ("ba24-mpdu8", "periodic", 24, 8, 65_535),
+    ("ba24-mpdu8-poisson", "poisson", 24, 8, 65_535),
+    ("ba24-agg64", "periodic", 24, 64, 65_535),
+    ("ba6-mpdu8", "periodic", 6, 8, 65_535),
+    ("ba6-agg64", "periodic", 6, 64, 65_535),
 )
 PAPER_E5_AUDIT_LOADS = (15, 20, 31)
 
@@ -430,23 +431,28 @@ def build_scenarios(selected_suite: str = "all") -> list[Scenario]:
                 power="paper",
                 policies=STATIC_POLICIES,
             ))
-        for variant_key, ack_rate, max_mpdus, max_bytes in PAPER_VARIANTS:
+        for variant_key, arr_mode, ack_rate, max_mpdus, max_bytes in PAPER_VARIANTS:
             for pkt_bytes in PAPER_PACKET_BYTES:
                 for ipi_us in PAPER_INTERVAL_US:
+                    tkey = (
+                        f"paper-b{pkt_bytes:04d}-i{ipi_us:03d}"
+                        if arr_mode == "periodic"
+                        else f"paper-poisson-b{pkt_bytes:04d}-i{ipi_us:03d}"
+                    )
                     scenarios.append(Scenario(
                         suite="05-paper-crossover",
                         name=f"paper-{variant_key}-b{pkt_bytes:04d}-i{ipi_us:03d}",
                         per_ap_mbps=round(pkt_bytes * 8.0 / ipi_us, 6),
                         stas_per_sfu=1,
                         pure_be=True,
-                        traffic="periodic",
-                        traffic_key=f"paper-b{pkt_bytes:04d}-i{ipi_us:03d}",
+                        traffic=arr_mode,
+                        traffic_key=tkey,
                         rf="clear",
                         duty=0,
                         intensity="strong",
                         power="paper",
                         policies=STATIC_POLICIES,
-                        arrival_mode="periodic",
+                        arrival_mode=arr_mode,
                         packet_bytes=pkt_bytes,
                         interval_us=ipi_us,
                         ack_rate_mbps=ack_rate,
@@ -460,10 +466,11 @@ def build_scenarios(selected_suite: str = "all") -> list[Scenario]:
 
 def _generate_stage_arrivals(workload_key: str, sfus: int, stas_per_sfu: int, uplink_share: float,
                              pure_be: bool, seed: int, stage_index: int, lo_us: int, hi_us: int,
-                             per_ap_mbps: int) -> list[tuple[int, str, int, str, int]]:
+                             per_ap_mbps: int | float, packet_bytes: int = 1_500,
+                             mean_interval_us: int = 0) -> list[tuple[int, str, int, str, int]]:
     """按固定随机种子生成分段泊松到达序列（微秒时间戳，确保所有策略输入逐包完全一致）。"""
     directions = (("DL", 1.0 - uplink_share), ("UL", uplink_share))
-    ac_profile = (("BE", 1_500, 1.0, 10_000),) if pure_be else AC_MIX
+    ac_profile = (("BE", packet_bytes, 1.0, 10_000),) if pure_be else AC_MIX
     total_stas = sfus * stas_per_sfu
     packets: list[tuple[int, str, int, str, int]] = []
     for direction, dir_share in directions:
@@ -475,13 +482,14 @@ def _generate_stage_arrivals(workload_key: str, sfus: int, stas_per_sfu: int, up
                 rate_mbps = per_ap_mbps * sfus * dir_share * ac_share / devices
                 if rate_mbps <= 0:
                     continue
+                lambd = (1.0 / mean_interval_us) if (pure_be and mean_interval_us > 0 and devices == 1 and dir_share == 1.0) else (rate_mbps / (size * 8))
                 rng = Random(f"E2-data:{workload_key}:{seed}:{stage_index}:{direction}:{device}:{ac}")
-                now = lo_us + rng.expovariate(rate_mbps / (size * 8))
+                now = lo_us + rng.expovariate(lambd)
                 while now < hi_us:
                     first_sta = (device - 1) * stas_per_sfu + 1
                     sta = rng.randrange(first_sta, first_sta + stas_per_sfu) if direction == "DL" else device
                     packets.append((int(now), direction, sta, ac, size))
-                    now += rng.expovariate(rate_mbps / (size * 8))
+                    now += rng.expovariate(lambd)
     return packets
 
 
@@ -497,6 +505,7 @@ def packet_fixture(scenario: Scenario, seed: int) -> list[tuple[int, str, int, s
         return sorted(_generate_stage_arrivals(
             scenario.workload_key, scenario.sfus, scenario.stas_per_sfu, scenario.uplink_share,
             scenario.pure_be, seed, 0, 0, scenario.window_us, scenario.per_ap_mbps,
+            scenario.packet_bytes, scenario.interval_us,
         ))
     packets: list[tuple[int, str, int, str, int]] = []
     for idx, (lo_us, hi_us, rate_mbps) in enumerate(scenario.load_stages):

@@ -106,7 +106,7 @@ PAPER_SEED_COLUMNS = (
 )
 
 PAPER_FIT_COLUMNS = (
-    "config_variant", "variant_label_zh", "ack_rate_mbps", "ampdu_max_mpdus", "fit_scope",
+    "config_variant", "variant_label_zh", "arrival_mode", "ack_rate_mbps", "ampdu_max_mpdus", "fit_scope",
     "n_lcm", "n_hcm", "common_min_mbps", "common_max_mbps", "lcm_max_goodput_mbps", "hcm_max_goodput_mbps",
     "lcm_intercept_w", "lcm_slope_w_per_mbps", "lcm_r2",
     "hcm_intercept_w", "hcm_slope_w_per_mbps", "hcm_r2",
@@ -115,7 +115,7 @@ PAPER_FIT_COLUMNS = (
 )
 
 PAPER_SIZE_COLUMNS = (
-    "config_variant", "ack_rate_mbps", "ampdu_max_mpdus", "packet_bytes",
+    "config_variant", "arrival_mode", "ack_rate_mbps", "ampdu_max_mpdus", "packet_bytes",
     "n_intervals", "unsaturated_intervals",
     "min_goodput_mbps", "lcm_max_goodput_mbps", "hcm_max_goodput_mbps",
     "lcm_mean_ampdu", "hcm_mean_ampdu", "lcm_mean_rx_pct", "hcm_mean_rx_pct",
@@ -621,10 +621,11 @@ def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict])
     )
 
     variant_labels = {
-        "ba24-mpdu8": "BA 24 Mb/s + A-MPDU≤8（默认 MAC）",
-        "ba24-agg64": "BA 24 Mb/s + A-MPDU≤64 (64 KB)",
-        "ba6-mpdu8": "BA 6 Mb/s + A-MPDU≤8",
-        "ba6-agg64": "BA 6 Mb/s + A-MPDU≤64 (64 KB)",
+        "ba24-mpdu8": "BA 24 Mb/s + A-MPDU≤8（周期到达，默认 MAC）",
+        "ba24-mpdu8-poisson": "BA 24 Mb/s + A-MPDU≤8（泊松到达，多包长）",
+        "ba24-agg64": "BA 24 Mb/s + A-MPDU≤64 (64 KB，周期到达)",
+        "ba6-mpdu8": "BA 6 Mb/s + A-MPDU≤8（周期到达）",
+        "ba6-agg64": "BA 6 Mb/s + A-MPDU≤64 (64 KB，周期到达)",
     }
 
     fit_rows: list[dict] = []
@@ -652,6 +653,7 @@ def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict])
                 fit_rows.append({
                     "config_variant": "e5-poisson-1500b",
                     "variant_label_zh": "E5 基线：1500 B 泊松（BA 24M, A-MPDU≤8）",
+                    "arrival_mode": "poisson",
                     "ack_rate_mbps": 24,
                     "ampdu_max_mpdus": 8,
                     "fit_scope": scope_name,
@@ -678,14 +680,15 @@ def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict])
     def is_pair_unsaturated(pair_map: dict[str, dict]) -> bool:
         l_row, h_row = pair_map[LCM], pair_map[HCM]
         nom = float(l_row["nominal_load_mbps"])
+        max_Flight = max(2, int(0.01 * int(l_row["generated"])))
         return (
-            l_row["backlog_window"] <= 2 and h_row["backlog_window"] <= 2
+            l_row["backlog_window"] <= max_Flight and h_row["backlog_window"] <= max_Flight
             and l_row["dropped_final"] == 0 and h_row["dropped_final"] == 0
             and abs(l_row["goodput_mbps"] - h_row["goodput_mbps"]) <= max(0.5, 0.015 * nom)
         )
 
     size_rows: list[dict] = []
-    for variant_key, ack_rate, max_mpdus, _ in PAPER_VARIANTS:
+    for variant_key, arr_mode, ack_rate, max_mpdus, _ in PAPER_VARIANTS:
         v_rows = [r for r in paper_rows if r["config_variant"] == variant_key]
         if not v_rows:
             continue
@@ -750,6 +753,7 @@ def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict])
             fit_rows.append({
                 "config_variant": variant_key,
                 "variant_label_zh": variant_labels[variant_key],
+                "arrival_mode": arr_mode,
                 "ack_rate_mbps": ack_rate,
                 "ampdu_max_mpdus": max_mpdus,
                 "fit_scope": scope,
@@ -796,6 +800,7 @@ def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict])
             h_all = [r for r in s_rows if r["policy"] == HCM]
             size_rows.append({
                 "config_variant": variant_key,
+                "arrival_mode": arr_mode,
                 "ack_rate_mbps": ack_rate,
                 "ampdu_max_mpdus": max_mpdus,
                 "packet_bytes": pkt_bytes,
