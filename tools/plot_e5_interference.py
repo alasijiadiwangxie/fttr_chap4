@@ -193,7 +193,7 @@ def main():
     parser.add_argument("--font", type=Path)
     args = parser.parse_args()
     font_properties, font = setup_font(resolve_font(args.font))
-    plt.rcParams.update({"svg.hashsalt": "e5-interference", "axes.grid.axis": "y", "figure.titlesize": 15})
+    plt.rcParams.update({"axes.grid.axis": "y", "figure.titlesize": 15})
     data = args.data / "csv"
     cross = data / "01-crossover"
     figures = []

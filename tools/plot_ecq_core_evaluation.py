@@ -123,7 +123,7 @@ def plot(rows, font_path, output=FIGURES):
     from plot_c_phase import plt, resolve_font, save as save_plot, setup_font
 
     font, font_face = setup_font(resolve_font(font_path))
-    plt.rcParams.update({"svg.hashsalt": "ecq-core-interference", "axes.grid.axis": "y", "axes.titleweight": "bold",
+    plt.rcParams.update({"axes.grid.axis": "y", "axes.titleweight": "bold",
                          "axes.labelsize": 11, "axes.titlesize": 12, "legend.fontsize": 10})
     series = (("benchmark", "Benchmark", "#7B548B", "--", "o", "none", 6.2),
               ("proposed", "Proposed", "#225786", "-", "s", "#225786", 3.7))
@@ -165,7 +165,7 @@ def main():
     summary = summarize(records)
     save(args.data / "csv/core-metrics/summary.csv", summary)
     plot(summary, args.font, args.data / "figure/core-metrics")
-    print(f"Verified {len(records) // 2} seed pairs and generated {len(summary) // len(DUTIES)} figures in PNG and SVG.")
+    print(f"Verified {len(records) // 2} seed pairs and generated {len(summary) // len(DUTIES)} PNG figures.")
 
 
 if __name__ == "__main__":

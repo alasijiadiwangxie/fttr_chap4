@@ -42,8 +42,6 @@ def setup_font(path: Path):
     plt.rcParams.update({
         "font.family": [chinese.get_name()],
         "axes.unicode_minus": False,
-        "svg.fonttype": "path",
-        "svg.hashsalt": "fttr-c-phase",
         "savefig.facecolor": "white",
         "font.size": 10,
         "axes.spines.top": False,
@@ -219,7 +217,6 @@ def save(figure, name, directory, properties, font):
         annotation.set_fontsize(size)
         annotation.set_fontweight(weight)
     figure.savefig(directory / f"{name}.png", dpi=320, metadata={"Software": "FTTR C-phase"})
-    figure.savefig(directory / f"{name}.svg", metadata={"Date": None})
     plt.close(figure)
 
 
