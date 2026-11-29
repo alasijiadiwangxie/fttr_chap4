@@ -247,6 +247,37 @@ public final class Sfu {
         tryStartModeSwitch(context);
     }
 
+    public ApModeSwitch modeSwitch() {
+        return modeSwitch;
+    }
+
+    public boolean isExternalBusy() {
+        return channel.externalBusy();
+    }
+
+    public long estimatedLocalWaitNs(long nowTicks) {
+        if (activeAggregate != null) {
+            long end = activeAggregate.startTicks + activeAggregate.ppduNs + wifi.sifsNs() + wifi.blockAckNs();
+            return Math.max(0L, end - nowTicks);
+        }
+        if (active != null && channel.hasLocalOwner()) {
+            long end = txStartTicks + wifi.exchangeDurationNs(active.packet);
+            return Math.max(0L, end - nowTicks);
+        }
+        if (!awaitingAck.isEmpty() && retryPolicy != null) {
+            return retryPolicy.ackTimeoutUs() * 1_000L;
+        }
+        return 0L;
+    }
+
+    public ApModeSwitch.Outcome applyOnlineTarget(edu.suda.fttr.phy.ApCapabilityMode target,
+                                                  ApModeController.Policy policy,
+                                                  SimulationContext context) {
+        ApModeSwitch.Outcome outcome = modeSwitch.requestOnline(target, policy, context);
+        tryStartModeSwitch(context);
+        return outcome;
+    }
+
     public void finishModeSwitch(SimulationContext context) {
         // 新能力必须在释放接入资源之前生效。切换独占资源，但不计入已有 DATA/ACK 忙时。
         wifi = modeSwitch.finish(context);

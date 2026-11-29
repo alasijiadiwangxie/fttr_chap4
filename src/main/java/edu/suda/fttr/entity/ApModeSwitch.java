@@ -106,6 +106,22 @@ public final class ApModeSwitch {
         return mode;
     }
 
+    public boolean isSwitching() {
+        return active != null;
+    }
+
+    public ApCapabilityMode projectedMode() {
+        return active == null ? mode : active.target;
+    }
+
+    public long activeRemainingNs(long nowNs) {
+        if (active == null) {
+            return 0L;
+        }
+        Profile profile = settings.profileFrom(mode);
+        return profile == null ? 0L : Math.max(0L, startNs + profile.delayNs() - nowNs);
+    }
+
     public static ApCapabilityMode otherMode(ApCapabilityMode mode) {
         return mode == ApCapabilityMode.LCM ? ApCapabilityMode.HCM : ApCapabilityMode.LCM;
     }

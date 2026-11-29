@@ -123,6 +123,12 @@ public final class ConfigLoader {
     private static final String AP_CONTROL_THRESHOLD = "wifi.ap.control.threshold.mbps";
     private static final String AP_HYSTERESIS_LOWER = "wifi.ap.control.hysteresis.lower.mbps";
     private static final String AP_HYSTERESIS_UPPER = "wifi.ap.control.hysteresis.upper.mbps";
+    private static final String AP_CONTROL_MARGIN = "wifi.ap.control.energy.margin.uj";
+    private static final String AP_CONTROL_MIN_RESIDENCY_US = "wifi.ap.control.residency.minimum.us";
+    private static final String AP_CONTROL_REVERSE_MARGIN = "wifi.ap.control.residency.reverse.margin.uj";
+    private static final String AP_CA_CHANNEL = "wifi.ap.control.ca.channel.enabled";
+    private static final String AP_CA_CAPACITY = "wifi.ap.control.ca.capacity.enabled";
+    private static final String AP_CA_RESIDENCY = "wifi.ap.control.ca.residency.enabled";
     private static final Set<String> KEYS = Set.of(
             FIBER_DELAY_US, FIBER_DOWNLINK + "mode", FIBER_DOWNLINK + "rate.mbps", DOWNLINK_PROPAGATION_US,
             FIBER_UPLINK + "mode", FIBER_UPLINK + "rate.mbps", FIBER_UPLINK + "propagation.us", UPLINK_FRAME_PERIOD_US,
@@ -144,6 +150,8 @@ public final class ConfigLoader {
             HCM_POWER + "idle.w", HCM_POWER + "tx.w", HCM_POWER + "rx.w",
             AP_CONTROL_POLICY, AP_CONTROL_PERIOD_US, AP_CONTROL_ALPHA, AP_CONTROL_THRESHOLD,
             AP_HYSTERESIS_LOWER, AP_HYSTERESIS_UPPER,
+            AP_CONTROL_MARGIN, AP_CONTROL_MIN_RESIDENCY_US, AP_CONTROL_REVERSE_MARGIN,
+            AP_CA_CHANNEL, AP_CA_CAPACITY, AP_CA_RESIDENCY,
             AP_SWITCH_ENABLED, LCM_TO_HCM + "delay.us", LCM_TO_HCM + "power.w",
             HCM_TO_LCM + "delay.us", HCM_TO_LCM + "power.w");
     private static final Set<String> PHY_KEYS = Set.of(
@@ -253,15 +261,15 @@ public final class ConfigLoader {
         long apActivityWindowNs = properties.containsKey(AP_ACTIVITY_WINDOW_US)
                 ? readDurationNs(properties, AP_ACTIVITY_WINDOW_US, "0", true) : -1;
         // 控制器复用 C1 的下行入口账本，决策周期独立于 C1 的统计采样周期。
-        long apObservationPeriodNs = readApObservationPeriod(properties, apControl.hasLoadThreshold());
+        long apObservationPeriodNs = readApObservationPeriod(properties, apControl);
         double apObservationAlpha = readApObservationAlpha(properties);
         ChannelTruth channelTruth = readChannelTruth(properties, staSfuIds);
         ChannelObservationInput channelObservation = readChannelObservation(properties, sfuCount, staSfuIds, channelTruth);
         ApEnergyModel apEnergyModel = readApEnergyModel(properties, apActivityEnabled);
         ApModeSwitch.Settings apSwitching = readApSwitching(properties, sfuCount, apCapabilityModes, apEnergyModel);
-        validateApControl(apControl, apSwitching);
+        validateApControl(apControl, apSwitching, apEnergyModel);
         ApAnalysisSettings apAnalysis = readApAnalysisSettings(properties, apObservationPeriodNs,
-                apEnergyModel, apCapabilityModes.size() == sfuCount);
+                apEnergyModel, apCapabilityModes.size() == sfuCount, apControl);
         Map<Integer, WirelessPhy> alternateStationPhys = new HashMap<>();
         Map<Integer, WirelessPhy> stationPhys = readStationPhys(properties, staSfuIds, apCapabilityModes,
                 apSwitching, apControl, apAnalysis != null && apAnalysis.predictionEnabled(), alternateStationPhys);
@@ -740,7 +748,18 @@ public final class ConfigLoader {
         }
         double threshold = parseNonNegativeDouble(properties.getProperty(AP_CONTROL_THRESHOLD,
                 Double.toString(ApModeController.DEFAULT_THRESHOLD_MBPS)), AP_CONTROL_THRESHOLD);
-        return new ApModeController.Settings(policies, periodNs, alpha, threshold, readApHysteresisBand(properties));
+        double marginUj = parseNonNegativeDouble(properties.getProperty(AP_CONTROL_MARGIN,
+                Double.toString(ApModeController.DEFAULT_ENERGY_MARGIN_UJ)), AP_CONTROL_MARGIN);
+        long minResidencyNs = readDurationNs(properties, AP_CONTROL_MIN_RESIDENCY_US,
+                Long.toString(ApModeController.DEFAULT_MINIMUM_RESIDENCY_NS / 1_000), false);
+        double reverseMarginUj = parseNonNegativeDouble(properties.getProperty(AP_CONTROL_REVERSE_MARGIN,
+                Double.toString(ApModeController.DEFAULT_REVERSE_MARGIN_UJ)), AP_CONTROL_REVERSE_MARGIN);
+        ApModeController.CaOptions caOptions = new ApModeController.CaOptions(
+                marginUj, minResidencyNs, reverseMarginUj,
+                channelBoolean(properties.getProperty(AP_CA_CHANNEL, "true").strip(), AP_CA_CHANNEL),
+                channelBoolean(properties.getProperty(AP_CA_CAPACITY, "true").strip(), AP_CA_CAPACITY),
+                channelBoolean(properties.getProperty(AP_CA_RESIDENCY, "true").strip(), AP_CA_RESIDENCY));
+        return new ApModeController.Settings(policies, periodNs, alpha, threshold, readApHysteresisBand(properties), caOptions);
     }
 
     private static ApModeController.ThresholdBand readApHysteresisBand(Properties properties) {
@@ -763,13 +782,17 @@ public final class ConfigLoader {
                 return policy;
             }
         }
-        throw new IllegalArgumentException(key + " must be off, always-lcm, always-hcm, fixed-threshold or hysteresis");
+        throw new IllegalArgumentException(key + " must be off, always-lcm, always-hcm, fixed-threshold, hysteresis or ca-sdps");
     }
 
-    private static void validateApControl(ApModeController.Settings control, ApModeSwitch.Settings switching) {
-        if (control.hasLoadThreshold() && (switching == null || switching.profileFrom(ApCapabilityMode.LCM) == null
+    private static void validateApControl(ApModeController.Settings control, ApModeSwitch.Settings switching,
+                                          ApEnergyModel energyModel) {
+        if (control.hasDynamicPolicy() && (switching == null || switching.profileFrom(ApCapabilityMode.LCM) == null
                 || switching.profileFrom(ApCapabilityMode.HCM) == null)) {
-            throw new IllegalArgumentException("fixed-threshold and hysteresis require B4 switching and both direction profiles");
+            throw new IllegalArgumentException("Dynamic AP control requires B4 switching and both direction profiles");
+        }
+        if (control.hasCaSdps() && energyModel == null) {
+            throw new IllegalArgumentException("ca-sdps requires " + AP_ENERGY_ENABLED + "=true");
         }
         if (switching != null) {
             for (int sfuId : control.policies().keySet()) {
@@ -818,14 +841,14 @@ public final class ConfigLoader {
         return value.equals("true");
     }
 
-    private static long readApObservationPeriod(Properties properties, boolean requiredByControl) {
+    private static long readApObservationPeriod(Properties properties, ApModeController.Settings control) {
         String enabled = properties.getProperty(AP_OBSERVATION_ENABLED, "false").strip();
         if (!enabled.equals("true") && !enabled.equals("false")) {
             throw new IllegalArgumentException(AP_OBSERVATION_ENABLED + " must be true or false");
         }
-        String defaultUs = Long.toString(ApTrafficObserver.DEFAULT_PERIOD_NS / 1_000);
-        long periodNs = readDurationNs(properties, AP_OBSERVATION_PERIOD_US, defaultUs, true);
-        return enabled.equals("true") || requiredByControl ? periodNs : 0;
+        long fallbackUs = control.hasCaSdps() ? control.periodNs() / 1_000 : ApTrafficObserver.DEFAULT_PERIOD_NS / 1_000;
+        long periodNs = readDurationNs(properties, AP_OBSERVATION_PERIOD_US, Long.toString(fallbackUs), true);
+        return enabled.equals("true") || control.hasDynamicPolicy() ? periodNs : 0;
     }
 
     private static double readApObservationAlpha(Properties properties) {
@@ -844,9 +867,11 @@ public final class ConfigLoader {
     }
 
     private static ApAnalysisSettings readApAnalysisSettings(Properties properties, long c1PeriodNs,
-                                                              ApEnergyModel energyModel, boolean allApModes) {
-        boolean predict = channelBoolean(properties.getProperty(AP_PREDICTION_ENABLED, "false").strip(),
+                                                              ApEnergyModel energyModel, boolean allApModes,
+                                                              ApModeController.Settings control) {
+        boolean explicitPredict = channelBoolean(properties.getProperty(AP_PREDICTION_ENABLED, "false").strip(),
                 AP_PREDICTION_ENABLED);
+        boolean predict = explicitPredict || control.hasCaSdps();
         boolean qos = channelBoolean(properties.getProperty(AP_QOS_ENABLED, "false").strip(), AP_QOS_ENABLED);
         if (!predict && !qos) {
             return null;
@@ -864,12 +889,14 @@ public final class ConfigLoader {
             double minOnTime = readAnalysisFraction(properties, prefix + "min-on-time", defaultMinOnTime[ac.ordinal()]);
             requirements.put(ac, new ApAnalysisSettings.Requirement(deadline, minOnTime));
         }
-        String model = properties.getProperty(AP_PREDICTION_MODEL, "legacy").strip();
+        String defaultModel = control.hasCaSdps() ? "revised" : "legacy";
+        String model = properties.getProperty(AP_PREDICTION_MODEL, defaultModel).strip();
         if (!model.equals("legacy") && !model.equals("revised")) {
             throw new IllegalArgumentException(AP_PREDICTION_MODEL + " must be legacy or revised");
         }
+        String defaultWindowUs = control.hasCaSdps() ? Long.toString(control.periodNs() / 1_000) : "1000";
         return new ApAnalysisSettings(predict, model.equals("revised"),
-                readDurationNs(properties, AP_PREDICTION_WINDOW_US, "1000", true),
+                readDurationNs(properties, AP_PREDICTION_WINDOW_US, defaultWindowUs, true),
                 readAnalysisFraction(properties, AP_PREDICTION_ALPHA, 0.25), requirements);
     }
 
@@ -1251,7 +1278,7 @@ public final class ConfigLoader {
             }
             // 带宽和空间流数分别取两端的能力交集；同一模型用于 STA 的两个 DATA 方向。
             stationPhys.put(staId, buildStationPhy(properties, mode, maxBandwidthMhz, maxNss));
-            if (predictBoth || control.policyFor(sfuId).usesLoadThreshold()
+            if (predictBoth || control.policyFor(sfuId).isDynamic()
                     || (switching != null && !switching.requestsFor(sfuId).isEmpty())) {
                 alternateStationPhys.put(staId, buildStationPhy(properties, ApModeSwitch.otherMode(mode),
                         maxBandwidthMhz, maxNss));

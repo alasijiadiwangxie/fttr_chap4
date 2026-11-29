@@ -1,0 +1,6 @@
+rf,rf_label_zh,common_min_mbps,common_max_mbps,lcm_max_goodput_mbps,hcm_max_goodput_mbps,crossover_mbps,bootstrap_ci95_low,bootstrap_ci95_high,crossover_shift_mbps,smallest_hcm_minus_lcm_w,largest_hcm_minus_lcm_w
+clear,无干扰（基线）,5.0208,70.464,70.464,100.4376,20.9139,20.8429,20.9826,0.0,-1.987953,0.737539
+primary,主信道强干扰（CCA 35%）,5.016,47.9784,47.9784,100.3512,19.6063,19.5524,19.6962,-1.3076,-1.22877,0.727539
+wide,宽带强干扰（CCA 35%）,5.016,47.9784,47.9784,100.3512,19.6063,19.5514,19.6914,-1.3076,-1.22877,0.727539
+secondary,次信道强干扰（CCA 35%）,5.016,70.464,70.464,100.3512,17.6263,17.5459,17.7209,-3.2876,-2.549344,0.715003
+secondary-per,次信道隐蔽误包（STA 低 SINR）,5.016,70.4088,70.4088,84.4272,30.4731,30.2294,30.7591,9.5592,-1.424799,0.872931

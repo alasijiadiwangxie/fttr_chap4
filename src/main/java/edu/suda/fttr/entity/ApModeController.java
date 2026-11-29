@@ -10,6 +10,9 @@ public final class ApModeController {
     public static final double DEFAULT_ALPHA = 0.25;
     public static final double DEFAULT_THRESHOLD_MBPS = 31.0;
     public static final ThresholdBand DEFAULT_HYSTERESIS_BAND = new ThresholdBand(21.0, 33.0);
+    public static final double DEFAULT_ENERGY_MARGIN_UJ = 0.0;
+    public static final long DEFAULT_MINIMUM_RESIDENCY_NS = 500_000L;
+    public static final double DEFAULT_REVERSE_MARGIN_UJ = 25.0;
 
     private final Settings settings;
     private long previousNs;
@@ -57,7 +60,7 @@ public final class ApModeController {
     public enum Policy {
         OFF("off", null), ALWAYS_LCM("always-lcm", ApCapabilityMode.LCM),
         ALWAYS_HCM("always-hcm", ApCapabilityMode.HCM), FIXED_THRESHOLD("fixed-threshold", null),
-        HYSTERESIS("hysteresis", null);
+        HYSTERESIS("hysteresis", null), CA_SDPS("ca-sdps", null);
 
         private final String key;
         private final ApCapabilityMode staticMode;
@@ -70,6 +73,43 @@ public final class ApModeController {
         public String key() { return key; }
         public ApCapabilityMode staticMode() { return staticMode; }
         public boolean usesLoadThreshold() { return this == FIXED_THRESHOLD || this == HYSTERESIS; }
+        public boolean isCaSdps() { return this == CA_SDPS; }
+        public boolean isDynamic() { return usesLoadThreshold() || isCaSdps(); }
+    }
+
+    public static final class CaOptions {
+        public static final CaOptions DEFAULT = new CaOptions(
+                DEFAULT_ENERGY_MARGIN_UJ, DEFAULT_MINIMUM_RESIDENCY_NS, DEFAULT_REVERSE_MARGIN_UJ,
+                true, true, true);
+
+        private final double energyMarginUj;
+        private final long minimumResidencyNs;
+        private final double reverseMarginUj;
+        private final boolean channelEnabled;
+        private final boolean capacityEnabled;
+        private final boolean residencyEnabled;
+
+        public CaOptions(double energyMarginUj, long minimumResidencyNs, double reverseMarginUj,
+                         boolean channelEnabled, boolean capacityEnabled, boolean residencyEnabled) {
+            if (!Double.isFinite(energyMarginUj) || energyMarginUj < 0
+                    || minimumResidencyNs < 0
+                    || !Double.isFinite(reverseMarginUj) || reverseMarginUj < 0) {
+                throw new IllegalArgumentException("Invalid CA-SDPS energy margin or minimum residency");
+            }
+            this.energyMarginUj = energyMarginUj;
+            this.minimumResidencyNs = minimumResidencyNs;
+            this.reverseMarginUj = reverseMarginUj;
+            this.channelEnabled = channelEnabled;
+            this.capacityEnabled = capacityEnabled;
+            this.residencyEnabled = residencyEnabled;
+        }
+
+        public double energyMarginUj() { return energyMarginUj; }
+        public long minimumResidencyNs() { return minimumResidencyNs; }
+        public double reverseMarginUj() { return reverseMarginUj; }
+        public boolean channelEnabled() { return channelEnabled; }
+        public boolean capacityEnabled() { return capacityEnabled; }
+        public boolean residencyEnabled() { return residencyEnabled; }
     }
 
     public static final class ThresholdBand {
@@ -101,13 +141,19 @@ public final class ApModeController {
         private final double alpha;
         private final double thresholdMbps;
         private final ThresholdBand thresholdBand;
+        private final CaOptions caOptions;
 
         public Settings(Map<Integer, Policy> policies, long periodNs, double alpha, double thresholdMbps) {
-            this(policies, periodNs, alpha, thresholdMbps, DEFAULT_HYSTERESIS_BAND);
+            this(policies, periodNs, alpha, thresholdMbps, DEFAULT_HYSTERESIS_BAND, CaOptions.DEFAULT);
         }
 
         public Settings(Map<Integer, Policy> policies, long periodNs, double alpha, double thresholdMbps,
                         ThresholdBand thresholdBand) {
+            this(policies, periodNs, alpha, thresholdMbps, thresholdBand, CaOptions.DEFAULT);
+        }
+
+        public Settings(Map<Integer, Policy> policies, long periodNs, double alpha, double thresholdMbps,
+                        ThresholdBand thresholdBand, CaOptions caOptions) {
             if (periodNs <= 0 || !(alpha > 0 && alpha <= 1)
                     || !Double.isFinite(thresholdMbps) || thresholdMbps < 0) {
                 throw new IllegalArgumentException("Invalid AP mode control period, EWMA alpha or load threshold");
@@ -117,12 +163,14 @@ public final class ApModeController {
             this.alpha = alpha;
             this.thresholdMbps = thresholdMbps;
             this.thresholdBand = java.util.Objects.requireNonNull(thresholdBand, "thresholdBand");
+            this.caOptions = java.util.Objects.requireNonNull(caOptions, "caOptions");
         }
 
         public Map<Integer, Policy> policies() { return policies; }
         public long periodNs() { return periodNs; }
         public double alpha() { return alpha; }
         public double thresholdMbps() { return thresholdMbps; }
+        public CaOptions caOptions() { return caOptions; }
 
         public Policy policyFor(int sfuId) {
             return policies.getOrDefault(sfuId, Policy.OFF);
@@ -130,6 +178,14 @@ public final class ApModeController {
 
         public boolean hasLoadThreshold() {
             return policies.values().stream().anyMatch(Policy::usesLoadThreshold);
+        }
+
+        public boolean hasCaSdps() {
+            return policies.values().stream().anyMatch(Policy::isCaSdps);
+        }
+
+        public boolean hasDynamicPolicy() {
+            return policies.values().stream().anyMatch(Policy::isDynamic);
         }
     }
 

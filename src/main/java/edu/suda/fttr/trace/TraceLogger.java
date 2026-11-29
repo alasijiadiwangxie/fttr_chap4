@@ -7,6 +7,7 @@ import edu.suda.fttr.channel.ChannelTruth;
 import edu.suda.fttr.config.ChannelObservationInput;
 import edu.suda.fttr.energy.ApModePredictor;
 import edu.suda.fttr.energy.ApQosLedger;
+import edu.suda.fttr.energy.CaSdpsPolicy;
 import edu.suda.fttr.entity.AccessCategory;
 import edu.suda.fttr.entity.ApActivity;
 import edu.suda.fttr.entity.ApEnergyModel;
@@ -899,6 +900,19 @@ public final class TraceLogger {
                 decision.policy().key(), decision.windowStartNs(), decision.arrivedBytes(),
                 decision.arrivalMbps(), decision.estimateMbps(), current, decision.target(), outcome.action(),
                 outcome.requestId());
+    }
+
+    public void recordCaSdpsDecision(int sfuId, CaSdpsPolicy.Decision decision, ApModeSwitch.Outcome outcome) {
+        output.printf(Locale.ROOT, "t_us=%s t_ns=%d node=SFU event=WIFI_AP_CA_DECISION sfu_id=%d policy=ca-sdps "
+                        + "current_mode=%s target_mode=%s reason=%s demand_bits=%.12g keep_complete_uj=%.12g "
+                        + "change_complete_uj=%.12g return_reserve_uj=%.12g net_saving_uj=%.12g "
+                        + "robust_saving_uj=%.12g margin_uj=%.12g payback_ns=%d deficit_windows=%d "
+                        + "keep_sat_mbps=%.12g change_sat_mbps=%.12g action=%s switch_id=%d%n",
+                formatMicroseconds(decision.timeNs), decision.timeNs, sfuId, decision.currentMode, decision.targetMode,
+                decision.reason, decision.demandBits, decision.keepCompleteUj, decision.changeCompleteUj,
+                decision.returnReserveUj, decision.netSavingUj, decision.robustSavingUj, decision.marginUj,
+                decision.paybackNs, decision.deficitWindows, decision.keepSaturatedMbps, decision.changeSaturatedMbps,
+                outcome.action(), outcome.requestId());
     }
 
     public void recordApSwitchEvent(long timeNs, String event, int sfuId, ApModeSwitch.Request request,

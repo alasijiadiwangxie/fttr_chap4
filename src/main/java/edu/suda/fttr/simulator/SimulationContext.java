@@ -8,6 +8,7 @@ import edu.suda.fttr.config.SimulationConfig;
 import edu.suda.fttr.channel.AuxChannelScan;
 import edu.suda.fttr.energy.ApModePredictor;
 import edu.suda.fttr.energy.ApQosLedger;
+import edu.suda.fttr.energy.CaSdpsPolicy;
 import edu.suda.fttr.entity.AccessCategory;
 import edu.suda.fttr.entity.ApActivity;
 import edu.suda.fttr.entity.ApEnergyModel;
@@ -57,6 +58,8 @@ public final class SimulationContext {
     private final Map<Integer, ApTrafficObserver> apObservers = new LinkedHashMap<>();
     private final Map<Integer, PredictionTrack> apPredictors = new HashMap<>();
     private final Map<Integer, List<ApModePredictor.Forecast>> latestForecasts = new HashMap<>();
+    private final Map<Integer, CaSdpsPolicy> caPolicies = new LinkedHashMap<>();
+    private boolean caChannelEnabled = true;
     private ApQosLedger qosLedger;
     private long qosCutoffNs;
     private boolean apActivityTraceEnabled;
@@ -361,6 +364,82 @@ public final class SimulationContext {
         }
     }
 
+    void trackCaSdps(SimulationConfig config, List<Sfu> sfus) {
+        this.caChannelEnabled = config.apControl().caOptions().channelEnabled();
+        for (Sfu sfu : sfus) {
+            int sfuId = sfu.id();
+            if (!config.apControl().policyFor(sfuId).isCaSdps()) {
+                continue;
+            }
+            double scanDutyW = estimateScanDutyPowerW(config, sfuId);
+            caPolicies.put(sfuId, new CaSdpsPolicy(config.apEnergyModel(), config.apSwitching(),
+                    config.apControl(), config.apCapabilityMode(sfuId), scanDutyW));
+        }
+    }
+
+    private static double estimateScanDutyPowerW(SimulationConfig config, int sfuId) {
+        ChannelObservationInput obs = config.channelObservation();
+        if (obs == null || obs.scans().isEmpty()) {
+            return 0.0;
+        }
+        long windowNs = config.apActivityWindowNs();
+        long totalScanNs = 0L;
+        long maxEndNs = 0L;
+        for (ChannelObservationInput.Scan scan : obs.scans()) {
+            if (scan.sfuId() != sfuId) {
+                continue;
+            }
+            if (windowNs > 0) {
+                long until = Math.min(windowNs, scan.endNs());
+                if (until > scan.startNs()) {
+                    totalScanNs += until - scan.startNs();
+                }
+            } else {
+                totalScanNs += scan.endNs() - scan.startNs();
+                maxEndNs = Math.max(maxEndNs, scan.endNs());
+            }
+        }
+        long spanNs = windowNs > 0 ? windowNs : maxEndNs;
+        return spanNs > 0 ? obs.scanPowerW().doubleValue() * totalScanNs / spanNs : 0.0;
+    }
+
+    void applyCaSdpsDecisions(List<Sfu> sfus) {
+        if (caPolicies.isEmpty()) {
+            return;
+        }
+        long nowNs = nowNanoseconds();
+        if (causalChannelSampling && channelObservation != null) {
+            channelObservation.advanceThrough(nowNs);
+        }
+        caPolicies.forEach((sfuId, policy) -> {
+            Sfu sfu = sfus.get(sfuId - 1);
+            PredictionTrack track = apPredictors.get(sfuId);
+            ApTrafficObserver observer = apObservers.get(sfuId);
+            ApActivity.Airtime airtime = apActivities.get(sfuId).airtimeAt(nowNs);
+            List<ApTrafficObserver.Observation> obs = observer.preview(nowNs, airtime.txNs(), airtime.rxNs());
+            ApModePredictor.Evidence evidence = track.mac == null ? null
+                    : track.mac.snapshot(nowNs, observer.waitingDownlinkPackets());
+            ApModeSwitch switcher = sfu.modeSwitch();
+            ApCapabilityMode currentMode = switcher.mode();
+            long activeSwitchNs = switcher.activeRemainingNs(nowNs);
+            long localWaitNs = sfu.estimatedLocalWaitNs(nowTicks);
+            boolean externalBusy = sfu.isExternalBusy();
+            CcaHistory.Snapshot cca = track.ccaHistory != null ? track.ccaHistory.sample(nowNs) : track.lastCca;
+            CaSdpsPolicy.WideOccupancy occ = policy.observeOccupancy(nowNs, currentMode, cca,
+                    sub -> sfu.auxChannelScan(sub, nowNs));
+            List<ApModePredictor.CandidateForecast> candidates = track.predictor.predictCaCandidates(
+                    nowNs, currentMode, obs, sfu::candidateChannelReport,
+                    occ.primaryBusy, occ.wideExpectedBusy, occ.wideConservativeBusy, occ.wideOptimisticBusy,
+                    occ.wideIncomplete, evidence, caChannelEnabled);
+            CaSdpsPolicy.Decision decision = policy.decide(nowNs, currentMode, activeSwitchNs, localWaitNs,
+                    externalBusy, obs, candidates);
+            ApModeSwitch.Outcome outcome = sfu.applyOnlineTarget(decision.targetMode,
+                    ApModeController.Policy.CA_SDPS, this);
+            trace.recordCaSdpsDecision(sfuId, decision, outcome);
+            observeApMediumAfterEvent(sfuId);
+        });
+    }
+
     void observeApMediumAfterEvent(int sfuId) {
         PredictionTrack track = apPredictors.get(sfuId);
         if (track != null && track.mac != null) {
@@ -604,8 +683,10 @@ public final class SimulationContext {
             }
             PredictionTrack track = apPredictors.get(sfuId);
             if (track != null && endNs < Long.MAX_VALUE) {
+                track.lastObservations = sample;
                 ApCapabilityMode mode = apActivities.get(sfuId).mode();
                 CcaHistory.Snapshot cca = track.ccaHistory == null ? null : track.ccaHistory.sample(endNs);
+                track.lastCca = cca;
                 // 固定 CCA 窗口独立于 C1 采样，重复查询不会将历史清零。
                 double[] busy = cca == null ? track.sampleCca(endNs) : null;
                 List<ApModePredictor.Forecast> forecasts;
@@ -614,6 +695,7 @@ public final class SimulationContext {
                             busy[0], busy[1]);
                 } else {
                     ApModePredictor.Evidence evidence = track.mac.snapshot(endNs, observer.waitingDownlinkPackets());
+                    track.lastEvidence = evidence;
                     trace.recordApMacEvidence(sfuId, endNs, evidence, track.mac.phaseNs(ApPhase.AIFS),
                             track.mac.phaseNs(ApPhase.BACKOFF), track.mac.phaseNs(ApPhase.FROZEN), sample);
                     if (cca == null) {
@@ -716,6 +798,10 @@ public final class SimulationContext {
         if (track != null) {
             // SFU 随后按新模式重新应用 CCA。
             track.sensingSuspended = false;
+        }
+        CaSdpsPolicy caPolicy = caPolicies.get(sfuId);
+        if (caPolicy != null) {
+            caPolicy.onSwitchCompleted(nowNanoseconds(), activity.mode());
         }
         return activity.observedDurationNs(startNs, nowTicks);
     }
@@ -1089,6 +1175,9 @@ public final class SimulationContext {
         private boolean sensingSuspended;
         private long startNs, previousNs, primaryBusyNs, wideBusyNs, wideObservedNs;
         private int accessMask, busyMask;
+        private List<ApTrafficObserver.Observation> lastObservations;
+        private ApModePredictor.Evidence lastEvidence;
+        private CcaHistory.Snapshot lastCca;
 
         private PredictionTrack(Sfu sfu, ApModePredictor predictor, boolean passive, int bandwidthMhz,
                                 boolean revised, boolean externalCca) {

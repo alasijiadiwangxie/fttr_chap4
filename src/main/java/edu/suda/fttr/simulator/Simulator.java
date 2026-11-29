@@ -123,7 +123,7 @@ public final class Simulator {
                 controllers.put(sfuId, new ApModeController(config.apControl(), hysteresisInitialMode));
             }
             ApModeSwitch.Settings switching = config.apSwitching();
-            if (control.usesLoadThreshold() || (switching != null && !switching.requestsFor(sfuId).isEmpty())) {
+            if (control.isDynamic() || (switching != null && !switching.requestsFor(sfuId).isEmpty())) {
                 Map<Integer, WirelessPhy> alternatePhys = new HashMap<>();
                 for (int staId : associated.keySet()) {
                     alternatePhys.put(staId, config.alternateWirelessPhyForSta(staId));
@@ -136,7 +136,7 @@ public final class Simulator {
                 }
             }
         }
-        if (!controllers.isEmpty()) {
+        if (config.apControl().hasDynamicPolicy()) {
             context.trackApModeControl(config.apControl().periodNs(), config.apActivityWindowNs());
         }
         if (config.channelObservation() != null) {
@@ -145,6 +145,9 @@ public final class Simulator {
         }
         if (config.apAnalysis() != null) {
             context.trackApAnalysis(config, sfus);
+        }
+        if (config.apControl().hasCaSdps()) {
+            context.trackCaSdps(config, sfus);
         }
         // 输入事件只提供报文和生成时间，实际路径由仿真器和设备根据关联表决定。
         if (interference != null) {
@@ -295,6 +298,7 @@ public final class Simulator {
                         sfus.get(sfuId - 1).applyModeDecision(decision, context);
                         context.observeApMediumAfterEvent(sfuId);
                     });
+                    context.applyCaSdpsDecisions(sfus);
                     break;
                 case WIFI_EXTERNAL_CCA_EDGE:
                     sfus.get(event.sfuId() - 1).receiveExternalCca(

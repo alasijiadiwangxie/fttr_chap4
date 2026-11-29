@@ -107,6 +107,54 @@ public final class ApModePredictor {
                 occupancy.wide.expected(), occupancy, evidence, opticalDelayNs);
     }
 
+    /** CA-SDPS 读取同一共同业务需求下两模式的空口工作量与饱和容量估计。 */
+    public List<CandidateForecast> predictCaCandidates(long nowNs, ApCapabilityMode currentMode,
+                                                       List<ApTrafficObserver.Observation> observations,
+                                                       FeedbackLookup feedback,
+                                                       double primaryBusy, double wideExpectedBusy,
+                                                       double wideConservativeBusy, double wideOptimisticBusy,
+                                                       boolean wideIncomplete, Evidence evidence,
+                                                       boolean channelEnabled) {
+        return revised.predictCaCandidates(nowNs, currentMode, observations, feedback,
+                primaryBusy, wideExpectedBusy, wideConservativeBusy, wideOptimisticBusy,
+                wideIncomplete, evidence, channelEnabled);
+    }
+
+    public static final class ServiceWork {
+        public final double demandBits, demandPackets, arrivalBits, successBits, workNs, txNs, rxNs, busyFraction;
+
+        public ServiceWork(double demandBits, double demandPackets, double arrivalBits, double successBits,
+                           double workNs, double txNs, double rxNs, double busyFraction) {
+            this.demandBits = demandBits;
+            this.demandPackets = demandPackets;
+            this.arrivalBits = arrivalBits;
+            this.successBits = successBits;
+            this.workNs = workNs;
+            this.txNs = txNs;
+            this.rxNs = rxNs;
+            this.busyFraction = busyFraction;
+        }
+    }
+
+    public static final class CandidateForecast {
+        public final ApCapabilityMode mode;
+        public final boolean channelIncomplete;
+        public final double saturatedMbps, conservativeSaturatedMbps;
+        public final ServiceWork expected, conservative, optimistic;
+
+        public CandidateForecast(ApCapabilityMode mode, boolean channelIncomplete,
+                                 double saturatedMbps, double conservativeSaturatedMbps,
+                                 ServiceWork expected, ServiceWork conservative, ServiceWork optimistic) {
+            this.mode = mode;
+            this.channelIncomplete = channelIncomplete;
+            this.saturatedMbps = saturatedMbps;
+            this.conservativeSaturatedMbps = conservativeSaturatedMbps;
+            this.expected = expected;
+            this.conservative = conservative;
+            this.optimistic = optimistic;
+        }
+    }
+
     /** 采样时刻前已处理的发送事件与 AP 持有的 FIFO。上行没有待发队列。 */
     public static final class Evidence {
         final List<Packet> waitingDlFifo;

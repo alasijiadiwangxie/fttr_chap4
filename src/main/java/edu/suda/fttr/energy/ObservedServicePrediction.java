@@ -2,12 +2,14 @@ package edu.suda.fttr.energy;
 
 import edu.suda.fttr.channel.CcaHistory;
 import edu.suda.fttr.channel.ChannelReport;
+import edu.suda.fttr.energy.ApModePredictor.CandidateForecast;
 import edu.suda.fttr.energy.ApModePredictor.Confidence;
 import edu.suda.fttr.energy.ApModePredictor.Evidence;
 import edu.suda.fttr.energy.ApModePredictor.Feasibility;
 import edu.suda.fttr.energy.ApModePredictor.FeedbackLookup;
 import edu.suda.fttr.energy.ApModePredictor.Forecast;
 import edu.suda.fttr.energy.ApModePredictor.QosForecast;
+import edu.suda.fttr.energy.ApModePredictor.ServiceWork;
 import edu.suda.fttr.energy.ApModePredictor.Transmission;
 import edu.suda.fttr.entity.AccessCategory;
 import edu.suda.fttr.entity.ApEnergyModel;
@@ -55,6 +57,7 @@ final class ObservedServicePrediction {
     private final ObservedPerCurve observedPer;
     private final Map<ApCapabilityMode, ModeHistory> histories = new EnumMap<>(ApCapabilityMode.class);
     private ApCapabilityMode previousMode;
+    private long lastHistoryUpdateNs = -1;
 
     ObservedServicePrediction(ApAnalysisSettings settings, Map<ApCapabilityMode, Map<Integer, WirelessPhy>> profiles,
                               ApEnergyModel energy, ApModeSwitch.Settings switching, WifiFrameExchange exchange,
@@ -74,24 +77,166 @@ final class ObservedServicePrediction {
         }
     }
 
+    private void recordEvidenceOnce(long nowNs, ApCapabilityMode current, Evidence evidence) {
+        if (evidence != null && nowNs > lastHistoryUpdateNs) {
+            if (previousMode == null || previousMode == current) {
+                updateHistory(histories.get(current), evidence);
+            }
+            previousMode = current;
+            lastHistoryUpdateNs = nowNs;
+        }
+    }
+
     List<Forecast> predict(long nowNs, ApCapabilityMode current, List<Observation> observations, FeedbackLookup feedback,
                            double primaryBusy, double wideBusy, CcaHistory.Snapshot occupancy, Evidence evidence,
                            Map<AccessCategory, Double> opticalDelayNs) {
         // B4 跨越采样窗口时，不能将该窗口的 PHY/MAC 实绩全部归入最终模式。
-        if (previousMode == null || previousMode == current) {
-            updateHistory(histories.get(current), evidence);
-        }
-        previousMode = current;
-        Map<AccessCategory, List<Packet>> queues = new EnumMap<>(AccessCategory.class);
-        for (Packet packet : evidence.waitingDlFifo) {
-            if (!packet.isUplink()) {
-                queues.computeIfAbsent(packet.type(), unused -> new ArrayList<>()).add(packet);
-            }
-        }
+        recordEvidenceOnce(nowNs, current, evidence);
+        Map<AccessCategory, List<Packet>> queues = downlinkQueues(evidence);
         return List.of(predictMode(nowNs, current, ApCapabilityMode.LCM, observations, feedback,
                         primaryBusy, primaryBusy, occupancy == null ? null : occupancy.primary, queues, opticalDelayNs),
                 predictMode(nowNs, current, ApCapabilityMode.HCM, observations, feedback,
                         wideBusy, primaryBusy, occupancy == null ? null : occupancy.wide, queues, opticalDelayNs));
+    }
+
+    List<CandidateForecast> predictCaCandidates(long nowNs, ApCapabilityMode current, List<Observation> observations,
+                                                FeedbackLookup feedback, double primaryBusy, double wideExpectedBusy,
+                                                double wideConservativeBusy, double wideOptimisticBusy,
+                                                boolean wideIncomplete, Evidence evidence, boolean channelEnabled) {
+        recordEvidenceOnce(nowNs, current, evidence);
+        Map<AccessCategory, List<Packet>> queues = downlinkQueues(evidence);
+        long horizon = Math.min(settings.horizonNs(), Long.MAX_VALUE - nowNs);
+        FeedbackLookup effectiveFeedback = channelEnabled ? feedback : (sta, sub, t) -> Optional.empty();
+        double pBusy = channelEnabled ? Math.max(0.0, primaryBusy) : 0.0;
+        boolean pInc = channelEnabled && primaryBusy < 0;
+        double wExp = channelEnabled ? Math.max(0.0, wideExpectedBusy) : 0.0;
+        double wCons = channelEnabled ? Math.max(0.0, wideConservativeBusy) : 0.0;
+        double wOpt = channelEnabled ? Math.max(0.0, wideOptimisticBusy) : 0.0;
+        boolean wInc = channelEnabled && wideIncomplete;
+
+        CandidateForecast lcm = buildCaCandidate(nowNs, horizon, current, ApCapabilityMode.LCM, observations, queues,
+                effectiveFeedback, pBusy, pBusy, pBusy, pInc, channelEnabled);
+        CandidateForecast hcm = buildCaCandidate(nowNs, horizon, current, ApCapabilityMode.HCM, observations, queues,
+                effectiveFeedback, wExp, wCons, wOpt, wInc, channelEnabled);
+        return List.of(lcm, hcm);
+    }
+
+    private CandidateForecast buildCaCandidate(long startNs, long horizon, ApCapabilityMode current, ApCapabilityMode mode,
+                                               List<Observation> observations, Map<AccessCategory, List<Packet>> queues,
+                                               FeedbackLookup feedback, double expBusy, double consBusy, double optBusy,
+                                               boolean busyIncomplete, boolean channelEnabled) {
+        Budget exp = caBudget(startNs, horizon, current, mode, observations, queues, feedback, expBusy,
+                Estimate.EXPECTED, channelEnabled);
+        Budget cons = caBudget(startNs, horizon, current, mode, observations, queues, feedback, consBusy,
+                Estimate.CONSERVATIVE, channelEnabled);
+        Budget opt = caBudget(startNs, horizon, current, mode, observations, queues, feedback, optBusy,
+                Estimate.OPTIMISTIC, channelEnabled);
+        boolean incomplete = busyIncomplete || (channelEnabled && exp.confidence == Confidence.CHANNEL_UNKNOWN);
+        double satExp = saturatedMbps(startNs, current, mode, feedback, expBusy, Estimate.EXPECTED, channelEnabled);
+        double satCons = saturatedMbps(startNs, current, mode, feedback, consBusy, Estimate.CONSERVATIVE, channelEnabled);
+        return new CandidateForecast(mode, incomplete, satExp, Math.min(satExp, satCons),
+                toServiceWork(exp, expBusy), toServiceWork(cons, consBusy), toServiceWork(opt, optBusy));
+    }
+
+    private static ServiceWork toServiceWork(Budget budget, double busyFraction) {
+        return new ServiceWork(budget.offeredBits, budget.packets, budget.arrivalBits, budget.success,
+                budget.work, budget.tx, budget.rx, busyFraction);
+    }
+
+    private Budget caBudget(long startNs, long horizon, ApCapabilityMode current, ApCapabilityMode mode,
+                            List<Observation> observations, Map<AccessCategory, List<Packet>> queues,
+                            FeedbackLookup feedback, double blocked, Estimate estimate, boolean channelEnabled) {
+        if (channelEnabled) {
+            return budget(startNs, horizon, 0L, current, mode, observations, queues, feedback,
+                    blocked, blocked, null, estimate);
+        }
+        // 消融关闭信道感知时，预测按零外部忙时与零误包估计空口工作量。
+        ModeHistory emptyHistory = new ModeHistory();
+        Budget total = new Budget(horizon, horizon, false);
+        Map<Integer, WirelessPhy> stations = profiles.get(mode);
+        for (Observation observation : observations) {
+            Flow flow = new Flow(observation, horizon);
+            total.flows.add(flow);
+            if (flow.demand == 0 || stations.isEmpty()) {
+                continue;
+            }
+            List<Packet> local = observation.direction() == Packet.Direction.DL
+                    ? queues.getOrDefault(observation.category(), List.of()) : List.of();
+            int offset = 0;
+            ErrorEstimate idealError = new ErrorEstimate(0.0, Confidence.NO_PHY_ERRORS);
+            while (offset < local.size()) {
+                Packet head = local.get(offset);
+                WirelessPhy phy = stations.get(head.staId());
+                int depth = queueDepth(phy, local, offset);
+                int bytes = 0;
+                int aggregateBytes = 0;
+                for (int member = 0; member < depth; member++) {
+                    Packet packet = local.get(offset + member);
+                    bytes += packet.bytes();
+                    if (depth > 1) {
+                        aggregateBytes = appendMpdu(phy, aggregateBytes, packet.bytes());
+                    }
+                }
+                addBatch(flow, depth, (double) bytes, dataNs(phy, depth, bytes, aggregateBytes), depth,
+                        idealError, emptyHistory, emptyHistory, estimate);
+                offset += depth;
+            }
+            double remaining = Math.max(0, flow.demand - local.size());
+            if (remaining > 0) {
+                double shares = stations.size();
+                for (WirelessPhy phy : stations.values()) {
+                    double count = remaining / shares;
+                    int bytes = flow.forecastBytes;
+                    int depth = fittedDepth(phy, Math.max(1, (int) Math.ceil(count)), bytes);
+                    int aggregateBytes = depth == 1 ? 0 : equalMpduBytes(phy, depth, bytes);
+                    addBatch(flow, depth, (double) depth * bytes, dataNs(phy, depth, bytes, aggregateBytes), count,
+                            idealError, emptyHistory, emptyHistory, estimate);
+                }
+            }
+            total.add(flow);
+        }
+        total.served = total.work == 0 ? 1 : Math.min(1, total.available / total.work);
+        return total;
+    }
+
+    private double saturatedMbps(long nowNs, ApCapabilityMode current, ApCapabilityMode mode,
+                                 FeedbackLookup feedback, double busy, Estimate kind, boolean channelEnabled) {
+        Map<Integer, WirelessPhy> stations = profiles.get(mode);
+        if (stations.isEmpty() || busy >= 1.0) {
+            return 0.0;
+        }
+        ModeHistory prior = histories.get(mode);
+        ModeHistory measured = histories.get(current);
+        double sumMbps = 0.0;
+        for (Map.Entry<Integer, WirelessPhy> entry : stations.entrySet()) {
+            int sta = entry.getKey();
+            WirelessPhy phy = entry.getValue();
+            int maxDepth = fittedDepth(phy, ampdu == null ? 1 : ampdu.maxMpdus(), DEFAULT_PAYLOAD);
+            int aggBytes = maxDepth == 1 ? 0 : equalMpduBytes(phy, maxDepth, DEFAULT_PAYLOAD);
+            long dataDuration = dataNs(phy, maxDepth, DEFAULT_PAYLOAD, aggBytes);
+            double err = !channelEnabled ? 0.0 : errorFor(nowNs, feedback, phy,
+                    new Link(Packet.Direction.DL, AccessCategory.BE, sta), DEFAULT_PAYLOAD, prior, measured, kind).value;
+            double respChance = 1.0 - StrictMath.pow(err, maxDepth);
+            double respNs = maxDepth > 1 ? exchange.blockAckNs() : exchange.ackNs();
+            double accessNs = contentionNs(AccessCategory.BE, prior, measured, kind);
+            double cycleNs = accessNs + dataDuration + respChance * (exchange.sifsNs() + respNs)
+                    + (1.0 - respChance) * timeoutNs;
+            double successBitsPerCycle = maxDepth * DEFAULT_PAYLOAD * 8.0 * Math.max(0.0, 1.0 - err);
+            sumMbps += Math.max(0.0, 1.0 - busy) * successBitsPerCycle * 1_000.0 / cycleNs;
+        }
+        return sumMbps / stations.size();
+    }
+
+    private static Map<AccessCategory, List<Packet>> downlinkQueues(Evidence evidence) {
+        Map<AccessCategory, List<Packet>> queues = new EnumMap<>(AccessCategory.class);
+        if (evidence != null) {
+            for (Packet packet : evidence.waitingDlFifo) {
+                if (!packet.isUplink()) {
+                    queues.computeIfAbsent(packet.type(), unused -> new ArrayList<>()).add(packet);
+                }
+            }
+        }
+        return queues;
     }
 
     private void updateHistory(ModeHistory mode, Evidence evidence) {
