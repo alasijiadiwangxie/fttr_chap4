@@ -33,7 +33,7 @@
 ## 保留数据与复现
 
 - PON 基础模型和 EDCA 验收见 `main`。本分支保留本地 PON 回归基准、不可行 SLA 配置和 GIANT 恢复配置说明。 [PON 模型](https://github.com/alasijiadiwangxie/fttr_chap4/blob/main/docs/pon/PON_DBA_Model.md) · [PON 回归基准](../tools/fixtures/pon-smoke-summary.csv) · [不可行 SLA 配置](../configs/pon-infeasible-sla.properties)
-- 实验一复用 E5 的 2,080 条全网静态样本。参考功率下，无干扰交点约 20.91 Mb/s，强次信道干扰场景约 17.63 Mb/s。完整 E5 表格和图表保存在 `ecq-sdps`。 [复现使用的参考样本](../tools/fixtures/e5-static-seeds.csv) · [原始 E5 静态数据](https://github.com/alasijiadiwangxie/fttr_chap4/blob/4b39466527945da53fb2f1fd53c939f5f9b2afb1/results/e5-interference/01-crossover/seeds.csv) · [CA-SDPS 最终实验](../results/ca-sdps/report.md)
+- 实验一复用 E5 的 2,080 条全网静态样本。参考功率下，无干扰交点约 20.91 Mb/s，强次信道干扰场景约 17.63 Mb/s。完整 E5 表格和图表保存在 `ecq-sdps`。 [复现使用的参考样本](../tools/fixtures/e5-static-seeds.csv) · [原始 E5 静态数据](https://github.com/alasijiadiwangxie/fttr_chap4/blob/4b39466527945da53fb2f1fd53c939f5f9b2afb1/results/e5-interference/01-crossover/seeds.csv) · [CA-SDPS 最终实验](../results/ca-sdps/CA-SDPS信道干扰与节能评估.md)
 - D1 及之前的阶段材料可在 `3ce93c2` 查阅，整理前的底座图表与完整 E5 副本可在 `b694e3c` 查阅。
 
 在本仓库根目录运行，生成的配置和逐事件日志位于 `target/ca-sdps-base`。
