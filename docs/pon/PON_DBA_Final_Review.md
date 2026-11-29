@@ -23,13 +23,13 @@
 | RR、GIANT 与 Type 1–5 | 真实 `rr`、`rr-multi`、`giant`、`giant-complete` 四种短场景各交付上行 10 包和下行 2 包，真实 DATA 预算均与结算一一对应。完整 GIANT 不可行配置仍以退出码 2 拒绝，诊断字节与清理前一致。 |
 | 多 SFU、多 STA 与无线交接 | 保留无线和跨模块 JUnit。短场景包含 2 SFU、4 STA。既有实验在 4/8 SFU、每 SFU 2 STA 下完成 60 组实际运行，并逐事件校验输入、上行时隙、报文守恒及结算。 |
 
-[短场景指纹和计数](../../results/pon-final/smoke-summary.csv) · [可直接运行的 Type 1–5 配置](../../configs/pon-final-dba.properties) · [多 SFU 已有实验](multi-sfu-overload-test.md)
+[短场景指纹和计数](../../results/pon-final/smoke-summary.csv) · [可直接运行的 Type 1–5 配置](../../configs/pon-final-dba.properties)。多 SFU 专项报告保存在 `f0cf891` 的 `docs/pon/multi-sfu-overload-test.md`。
 
 ## 已知边界和后续修改位置
 
 - **先查看能否装入整包。** 审核时复核 39062 B 队首报文。2.5 Gb/s 与 125 μs 下，它可装入没有控制占用的整帧。205 ns 控制时隙之后只能授权 38998 B，整包装载为零，结算记录 38998 B 未用，最终仍有 1 包积压。需要分片或帧尾动态回收时，涉及 SFU 装载、共享窗口和账本结算。 [装载器](../../src/main/java/edu/suda/fttr/link/PonGrantPacketFiller.java) · [PON 上行执行](../../src/main/java/edu/suda/fttr/link/PonUplink.java)
 - **授权截止与报告到达是两个时钟。** 审核时复核首份队列报告在 260230 ns 才到达、授权窗口在 250000 ns 已关闭的场景，最终未交付量为 1 包。实验复核应分别登记发流截止、建立授权截止、最后交付与报告事件。长期自动收尾需要在轮询和授权截止策略中独立设计。 [REPORT 与授权计时](../../src/main/java/edu/suda/fttr/link/PonUplink.java)
-- **超容量 SLA 在启动时拒绝。** 保留的实测拒绝样例需要 134605 ns 的同帧固定、保障和控制资源，超过 125000 ns。该错误在最终短场景中再次验证。准入通过的场景仍可能因报告尚未知晓、固定预约空置或整包限制而产生排队。 [实际拒绝配置](../../results/pon-giant-completion/configs/infeasible-sla.properties) · [准入校验](../../src/main/java/edu/suda/fttr/dba/GiantSlaAdmission.java)
+- **超容量 SLA 在启动时拒绝。** 保留的实测拒绝样例需要 134605 ns 的同帧固定、保障和控制资源，超过 125000 ns。该错误在最终短场景中再次验证。准入通过的场景仍可能因报告尚未知晓、固定预约空置或整包限制而产生排队。 [实际拒绝配置](../../configs/pon-infeasible-sla.properties) · [准入校验](../../src/main/java/edu/suda/fttr/dba/GiantSlaAdmission.java)
 - **长窗账本成本。** 已结算的授权历史随运行保留，计算需求时遍历对象的历史预算，执行层也保留授权记录。稀疏 FCFS 的日志可能补记空帧。现有多 SFU 数据涵盖 100 ms 观测窗口。更长窗的性能扩展可从安全截断历史、保留最后可见 REPORT 的扣减基准入手。 [需求账本](../../src/main/java/edu/suda/fttr/entity/PonDemandLedger.java#L42) · [帧记录](../../src/main/java/edu/suda/fttr/link/PonUplink.java#L613)
 
 上述案例符合当前配置和建模边界。审查没有发现需要为本次冻结改动生产语义的问题。生产 Java 与 Maven 配置相对验收起点逐文件一致。
@@ -43,7 +43,7 @@
 | 可重建和重复日志 | 清除 6 份与 T2 尾时延实验逐内容哈希相同的原始日志，以及 4 份规模试跑日志和 4 份试跑回执。保留试跑统计与实际配置。T2 重放可从尾时延实验目录找到同一份日志。 |
 | 最终工具和证据 | 最终实验仍用原来的事件解析逻辑，共用函数迁入 `pon_experiment_io.py`、`pon_execution_trace.py`。保留完整 GIANT、专项 QoS、T2 两组及多 SFU 的统计、配置、图表与索引。 |
 
-清单记录 148 个删除文件、约 38.2 MB。新汇总图从已有 CSV 复现，本轮没有重复运行旧性能实验。 [逐文件清理清单](../../results/pon-final/cleanup-manifest.csv) · [性能总览图](../../results/pon-final/pon-performance-summary.svg) · [README](../../README.md)
+该次清理记录 148 个删除文件、约 38.2 MB。原始清单和汇总图所用 CSV 保存在 `f0cf891` 的 `results/` 中。 [性能总览图](../../results/pon-final/pon-performance-summary.svg) · [README](../../README.md)
 
 在仓库根目录运行下列命令。Maven 依赖未缓存时可去掉 `-o`。短场景与图表工具使用 Python 3.10 或更高版本。
 
@@ -51,5 +51,4 @@
 mvn -o clean verify
 python -B tools/verify_pon_final.py
 java -jar target/fttr-chap4-0.1.0-SNAPSHOT.jar configs/pon-final-dba.properties
-python -B tools/plot_pon_final_summary.py
 ```

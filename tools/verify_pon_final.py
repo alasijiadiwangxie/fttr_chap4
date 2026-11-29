@@ -92,7 +92,7 @@ def run_cases(jar: Path) -> list[dict]:
             config = BASE if mode == "giant-complete" else variant(mode, directory)
             cases.append(simulate(jar, mode, config, 2, 10, event))
     cases.append(simulate(jar, "infeasible-sla",
-                          ROOT / "results/pon-giant-completion/configs/infeasible-sla.properties", 0, 0))
+                          ROOT / "configs/pon-infeasible-sla.properties", 0, 0))
     return cases
 
 

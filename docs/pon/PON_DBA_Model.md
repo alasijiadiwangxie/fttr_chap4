@@ -86,7 +86,7 @@ RR 以 SFU、Alloc-ID 升序形成固定环。对 `UNKNOWN`、已知零需求和
 
 每项业务阶段从配置 SI 开始独立计数。`0` 为未启用，`>1` 时本帧递减，`1` 表示本轮可服务。固定和保障阶段到期后恢复到配置 SI，非保证与尽力而为阶段只有本轮获得正预算才恢复周期，其余保留到期状态。固定阶段按配置额度预约，即使当时为 `UNKNOWN` 或 FIFO 为空。保障、非保证、尽力而为按阶段顺序分配，后一阶段扣除本轮同对象已分配额度，并继续受 MFU 已知净需求与帧剩余容量限制。固定与保障按类型、Alloc-ID 定序。两个剩余阶段独立轮转，`giant-complete` 遇容量受限时，下轮从本轮首个获正预算对象之后开始。
 
-同一对象的阶段额度合并为一笔正预算，追加 `ΔB` 字节时只消耗 `T(B + ΔB) − T(B)` 纳秒。计划中的窗口按对象首次获正预算的顺序排列，阶段优先级是预算决策顺序。保守 SLA 准入将全部固定与保障额度视为同帧到期，求和 `Σ T(AB-fixed + ABmin_assured) + T(pollBytes)`，超过帧长即拒绝启动。准入通过表示预约容量可行，实际业务还受报告可见性、整包装载、输入和时窗限制。流水预算允许同一 Alloc-ID 在不同且不重叠的未来窗口有多笔未结算授权，已知净需求继续扣相关预约。Type 5 四组件和流水账本是项目扩展。所采用的 GIANT 与 X-GIANT 参考规则、算法差异及逐事件证据见 [GIANT 策略](../../src/main/java/edu/suda/fttr/dba/GiantDbaPolicy.java) 和 [第 18 步完整策略](18-giant-completion-test.md)。
+同一对象的阶段额度合并为一笔正预算，追加 `ΔB` 字节时只消耗 `T(B + ΔB) − T(B)` 纳秒。计划中的窗口按对象首次获正预算的顺序排列，阶段优先级是预算决策顺序。保守 SLA 准入将全部固定与保障额度视为同帧到期，求和 `Σ T(AB-fixed + ABmin_assured) + T(pollBytes)`，超过帧长即拒绝启动。准入通过表示预约容量可行，实际业务还受报告可见性、整包装载、输入和时窗限制。流水预算允许同一 Alloc-ID 在不同且不重叠的未来窗口有多笔未结算授权，已知净需求继续扣相关预约。Type 5 四组件和流水账本是项目扩展。参考规则和逐事件证据保存在 `f0cf891` 的 `docs/pon/18-giant-completion-test.md`。 [GIANT 策略](../../src/main/java/edu/suda/fttr/dba/GiantDbaPolicy.java)
 
 `DbaContext` 只包含当前决策时刻、目标帧、速率、帧周期、控制预留及各对象的拓扑、报告与账本状态。`DbaPlanValidator` 校验归属、同帧对象唯一、字节与时长、已知需求、固定额度、帧容量和窗口重叠，返回只读窗口。动态授权在计划校验后才由上行执行层物化成真实 BWmap。 [上下文](../../src/main/java/edu/suda/fttr/dba/DbaContext.java) · [计划校验](../../src/main/java/edu/suda/fttr/dba/DbaPlanValidator.java)
 
@@ -134,7 +134,7 @@ RR 以 SFU、Alloc-ID 升序形成固定环。对 `UNKNOWN`、已知零需求和
 | `wifi.model`、`wifi.delay.us` | 有时延键时推导为 `fixed`，否则为 `he-su` | 固定模型需提供非负整数 μs。HE SU 的 PHY 参数由无线侧配置。 |
 | `wifi.mac.access`、`wifi.mac.exchange` | `fixed-priority`、`data-only` | 决定无线争用和 DATA 交换时序。成功的上行 DATA 完整到达 SFU 后进入光侧。 |
 
-可执行配置见 [双向 Type 1–5](../../configs/pon-final-dba.properties)、[共享下行](../../configs/pon-shared-downlink.properties)、[共享上行](../../configs/pon-shared-uplink.properties) 和 [完整 GIANT QoS](18-giant-completion-test.md)。完整的无线 PHY 和 EDCA 参数见 [README](../../README.md)。
+可执行配置见 [双向 Type 1–5](../../configs/pon-final-dba.properties)、[共享下行](../../configs/pon-shared-downlink.properties) 和 [共享上行](../../configs/pon-shared-uplink.properties)。完整的无线 PHY 和 EDCA 参数见 [README](../../README.md)。
 
 每个 Alloc-ID 的键置于 `fiber.uplink.tcont.alloc.<id>.` 下。
 
@@ -174,4 +174,4 @@ SI 为整数帧数，AB 为整数字节。SImax 与 SImin 分别对应不同的�
 
 ![PON 与 DBA 既有实验关键结果](../../results/pon-final/pon-performance-summary.svg)
 
-专项数据和复现步骤见 [完整 GIANT QoS](18-giant-completion-test.md)、[原 RR/GIANT 性能对照](dba-qos-comparison.md)、[T2 保障额度分析](t2-delay-analysis.md)、[T2 时延与报告诊断](t2-tail-delay-diagnosis.md) 和 [多 SFU 过载对照](multi-sfu-overload-test.md)。
+光侧历次专项数据和复现步骤保存在 `f0cf891` 的 `docs/pon/` 和 `results/` 中。
