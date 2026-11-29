@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: edu.suda.fttr.entity.ApTrafficObserverTest
+-------------------------------------------------------------------------------
+Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s -- in edu.suda.fttr.entity.ApTrafficObserverTest
