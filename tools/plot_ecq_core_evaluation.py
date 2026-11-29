@@ -12,8 +12,8 @@ from e5_design import DUTIES, DUTY_LOADS, E3, FIXED, FORMAL_SEEDS, INTERFERED_BA
 from pon_experiment_io import ROOT, require
 
 E5_DATA = ROOT / "results/e5-interference"
-SOURCE = E5_DATA / "02-duty/seeds.csv"
-OUT = E5_DATA / "core-metrics"
+SOURCE = E5_DATA / "csv/02-duty/seeds.csv"
+FIGURES = E5_DATA / "figure/core-metrics"
 POLICIES = {FIXED: "Benchmark", E3: "Proposed"}
 BANDS = {"primary": "主信道", "secondary": "次信道"}
 METRICS = {
@@ -117,7 +117,7 @@ def summarize(records):
     return result
 
 
-def plot(rows, font_path, output=OUT):
+def plot(rows, font_path, output=FIGURES):
     from matplotlib.ticker import MaxNLocator
 
     from plot_c_phase import plt, resolve_font, save as save_plot, setup_font
@@ -128,7 +128,7 @@ def plot(rows, font_path, output=OUT):
     series = (("benchmark", "Benchmark", "#7B548B", "--", "o", "none", 6.2),
               ("proposed", "Proposed", "#225786", "-", "s", "#225786", 3.7))
     for band in INTERFERED_BANDS:
-        folder = output / "figures" / band
+        folder = output / band
         folder.mkdir(parents=True, exist_ok=True)
         for load in DUTY_LOADS:
             for metric, (stem, ylabel, _) in METRICS.items():
@@ -157,15 +157,14 @@ def main():
     parser.add_argument("--font", type=Path)
     parser.add_argument("--seeds-only", type=Path, metavar="CSV", help="Export the selected E5 seed records without plotting")
     args = parser.parse_args()
-    records = select_records(args.data / "02-duty/seeds.csv")
+    records = select_records(args.data / "csv/02-duty/seeds.csv")
     if args.seeds_only is not None:
         save(args.seeds_only, records)
         print(f"Exported {len(records)} records from {len(records) // 2} seed pairs.")
         return
     summary = summarize(records)
-    output = args.data / "core-metrics"
-    save(output / "summary.csv", summary)
-    plot(summary, args.font, output)
+    save(args.data / "csv/core-metrics/summary.csv", summary)
+    plot(summary, args.font, args.data / "figure/core-metrics")
     print(f"Verified {len(records) // 2} seed pairs and generated {len(summary) // len(DUTIES)} figures in PNG and SVG.")
 
 

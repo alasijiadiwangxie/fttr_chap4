@@ -7,7 +7,6 @@ import os
 import subprocess
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from statistics import mean
@@ -22,7 +21,7 @@ from e4_design import CALIBRATION_SEEDS as E4_DEVELOPMENT, FORMAL_SEEDS as E4_SE
 from e4_run import control_metrics, read_rows
 from e5_design import DEVELOPMENT_SEEDS, E3, FIXED, FORMAL_SEEDS, HYST, STATIC, formal, packet_fixture, training
 from e5_design import policy_overrides, scenario_settings
-from pon_experiment_io import ROOT, require
+from pon_experiment_io import ROOT, create_experiment_directory, require
 from verify_c1_ap_observation import time_ns, write_properties
 from verify_c2b1_sinr_per import parse_trace
 from verify_c_phase import events
@@ -30,7 +29,7 @@ from verify_d1_mode_control import JAR
 
 WORK = ROOT / "target/e5-interference"
 OUT = ROOT / "results/e5-interference"
-FROZEN_TUNING = ROOT / "tools/fixtures/e5-threshold-calibration.csv"
+FROZEN_TUNING = ROOT / "results/benchmark/csv/e5-threshold-calibration.csv"
 VOLUME_TOLERANCE = 0.01
 PRIORITY_MARGIN_PP = 1.0
 
@@ -201,7 +200,7 @@ def frozen_tuning(path=FROZEN_TUNING):
     return dict(fixed=fixed, lower=lower, upper=upper)
 
 
-def replay(suite, workers, runner, version, tuning=None, *, output=OUT):
+def replay(suite, workers, runner, version, tuning=None, *, output=OUT / "csv"):
     selected = tuple(training() if suite == "calibration" else formal())
     if suite == "crossover":
         selected = tuple(e for e in selected if e.policies == STATIC)
@@ -239,20 +238,20 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, help="New experiment directory for final tables")
     args = parser.parse_args()
     require(args.workers > 0, "At least one worker is required")
-    if args.output is None:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S%f")
-        args.output = OUT.parent / f"{stamp}-e5-{args.suite}"
     try:
-        args.output.mkdir(parents=True)
+        experiment = create_experiment_directory(OUT.parent, args.output)
     except FileExistsError:
         parser.error(f"Choose a new experiment directory: {args.output}")
+    output = experiment / "csv"
+    output.mkdir()
     runner, version = compile_runner()
-    calibration = args.output / "threshold-calibration.csv"
+    calibration = output / "threshold-calibration.csv"
     if args.suite in ("all", "calibration"):
-        replay("calibration", args.workers, runner, version, output=args.output)
+        replay("calibration", args.workers, runner, version, output=output)
     elif args.suite == "formal":
         calibration.write_bytes(FROZEN_TUNING.read_bytes())
     if args.suite in ("all", "formal", "crossover"):
         suite = "formal" if args.suite == "all" else args.suite
         tuning = frozen_tuning(calibration) if suite != "crossover" else None
-        replay(suite, args.workers, runner, version, tuning, output=args.output)
+        replay(suite, args.workers, runner, version, tuning, output=output)
+    print(f"E5 experiment package: {experiment}", flush=True)

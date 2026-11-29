@@ -194,25 +194,26 @@ def main():
     args = parser.parse_args()
     font_properties, font = setup_font(resolve_font(args.font))
     plt.rcParams.update({"svg.hashsalt": "e5-interference", "axes.grid.axis": "y", "figure.titlesize": 15})
-    cross = args.data / "01-crossover"
+    data = args.data / "csv"
+    cross = data / "01-crossover"
     figures = []
     if (cross / "crossings.csv").is_file():
         figures.append(("01-power-crossover", crossover(read_csv(cross / "curve-points.csv"), read_csv(cross / "crossings.csv"))))
-    if (args.data / "02-duty/paired.csv").is_file():
-        tuning = frozen_tuning(args.data / "threshold-calibration.csv")
+    if (data / "02-duty/paired.csv").is_file():
+        tuning = frozen_tuning(data / "threshold-calibration.csv")
         main_groups = ("02-duty", "03-intensity", "04-joint")
-        index = summary_index([r for group in main_groups for r in read_csv(args.data / group / "summary.csv")])
-        cohort = pair_index(read_csv(args.data / "02-duty/paired.csv"))
+        index = summary_index([r for group in main_groups for r in read_csv(data / group / "summary.csv")])
+        cohort = pair_index(read_csv(data / "02-duty/paired.csv"))
         figures.extend((
             ("02-duty-savings", duty(cohort, tuning)),
-            ("03-intensity-energy", intensity(index, read_csv(args.data / "interference-levels.csv"), tuning)),
+            ("03-intensity-energy", intensity(index, read_csv(data / "interference-levels.csv"), tuning)),
             ("04-throughput-backlog", volume(index, tuning)),
             ("05-priority-qos", priorities(index, tuning)),
-            ("06-actual-mode-timeline", timeline(read_csv(args.data / "04-joint/actual-modes.csv"), tuning)),
+            ("06-actual-mode-timeline", timeline(read_csv(data / "04-joint/actual-modes.csv"), tuning)),
         ))
     if not figures:
         parser.error(f"No E5 result tables to plot in {args.data}")
-    folder = args.data / "figures"
+    folder = args.data / "figure"
     folder.mkdir(parents=True, exist_ok=True)
     for name, fig in figures:
         save(fig, name, folder, font_properties, font)

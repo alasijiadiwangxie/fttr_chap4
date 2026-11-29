@@ -224,7 +224,7 @@ def linear_sinr(sta_dbm):
 
 def export(scenarios, records, timeline, *, crossover_only=False, output=None):
     from e5_run import OUT
-    output = OUT if output is None else output
+    output = OUT / "csv" if output is None else output
 
     index = by_case(records)
     expected = {(e.case.name, p) for e in scenarios for p in e.policies}
