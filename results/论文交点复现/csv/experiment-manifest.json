@@ -1,0 +1,12 @@
+{
+  "suite": "05-paper-crossover",
+  "phase": "formal",
+  "seeds": [
+    223019,
+    227041,
+    233069
+  ],
+  "total_java_runs": 1554,
+  "wall_seconds": 129.71,
+  "jar_sha256": "0a0415805416f30dc70a5975371081e00e0b6006109713ae6f244003cf4ac69e"
+}

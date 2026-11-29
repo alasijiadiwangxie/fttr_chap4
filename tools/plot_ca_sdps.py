@@ -1,4 +1,4 @@
-"""根据 CA-SDPS 四组实验 CSV 数据直接绘制三大核心评价指标学术图表（PNG 320 DPI + SVG）。"""
+"""根据 CA-SDPS 实验 CSV 数据直接绘制学术图表（默认输出 PNG 320 DPI）。"""
 
 from __future__ import annotations
 
@@ -344,6 +344,135 @@ def draw_fig4_joint(summary: list[dict[str, str]]):
     return fig
 
 
+def draw_fig5_paper_crossover(
+    p_seeds: list[dict[str, str]],
+    p_fits: list[dict[str, str]],
+    p_sizes: list[dict[str, str]],
+):
+    """图 5：仿论文 Fig. 2(a) 功率–吞吐散点线性回归与交点偏移因素拆解。"""
+    fig, axes = plt.subplots(2, 2, figsize=(14.8, 9.2), layout="constrained")
+    ax_def, ax_ba6 = axes[0]
+    ax_size, ax_step = axes[1]
+
+    fit_index = {(r["config_variant"], r["fit_scope"]): r for r in p_fits}
+    size_index = {(r["config_variant"], int(r["packet_bytes"])): r for r in p_sizes}
+
+    def plot_fig2a_panel(ax, variant: str, title: str):
+        sub = [r for r in p_seeds if r["config_variant"] == variant]
+        lcm_pts = [(float(r["goodput_mbps"]), float(r["power_w_per_ap"])) for r in sub if r["policy"] == "always-lcm" and float(r["goodput_mbps"]) <= 82.0]
+        hcm_pts = [(float(r["goodput_mbps"]), float(r["power_w_per_ap"])) for r in sub if r["policy"] == "always-hcm" and float(r["goodput_mbps"]) <= 82.0]
+        if lcm_pts:
+            lx, ly = zip(*lcm_pts)
+            ax.scatter(lx, ly, marker="+", s=30, linewidths=1.0, color="#d95f02", alpha=0.75, label="LCM 散点")
+        if hcm_pts:
+            hx, hy = zip(*hcm_pts)
+            ax.scatter(hx, hy, marker="x", s=24, linewidths=1.0, color="#0072b2", alpha=0.75, label="HCM 散点")
+
+        frow = fit_index.get((variant, "all_points")) or fit_index.get((variant, "goodput_le_80"))
+        frow_80 = fit_index.get((variant, "goodput_le_80"))
+        if frow:
+            la, lb = float(frow["lcm_intercept_w"]), float(frow["lcm_slope_w_per_mbps"])
+            ha, hb = float(frow["hcm_intercept_w"]), float(frow["hcm_slope_w_per_mbps"])
+            l_xmax = min(80.5, float(frow["lcm_max_goodput_mbps"]))
+            h_xmax = 80.5
+            ax.plot([0.0, l_xmax], [la, la + lb * l_xmax], color="#d95f02", linewidth=2.1,
+                    label=f"LCM 回归 (R²={float(frow['lcm_r2']):.2f})")
+            ax.plot([0.0, h_xmax], [ha, ha + hb * h_xmax], color="#0072b2", linewidth=2.1,
+                    label=f"HCM 回归 (R²={float(frow['hcm_r2']):.2f})")
+            if frow["crossover_mbps"] != "":
+                cx = float(frow["crossover_mbps"])
+                cy = la + lb * cx
+                extra = f"（<=80M: {float(frow_80['crossover_mbps']):.2f}）" if frow_80 and frow_80["crossover_mbps"] != "" else ""
+                ax.axvline(cx, color="#c1121f", linestyle="--", linewidth=1.2, alpha=0.85)
+                ax.scatter([cx], [cy], s=64, color="#c1121f", edgecolor="white", linewidth=1.2, zorder=6,
+                           label=f"全样本交点: {cx:.2f} Mb/s{extra}")
+
+        ax.axvline(31.0, color="#5c6b73", linestyle=":", linewidth=1.2, label="论文参考值 (31 Mb/s)")
+        ax.set_xlim(0, 82)
+        ax.set_ylim(6.8, 12.6)
+        ax.set_xlabel("应用层有效吞吐量 Goodput（Mb/s，显示 <=82 Mb/s 区间）")
+        ax.set_ylabel("AP 平均功率（W）")
+        ax.set_title(title, fontweight="bold")
+        ax.legend(loc="upper left", fontsize=8.1, frameon=True)
+
+    plot_fig2a_panel(ax_def, "ba24-mpdu8", "(a) 仿 Fig. 2(a)：BA 24 Mb/s, A-MPDU<=8（当前默认 MAC）")
+    plot_fig2a_panel(ax_ba6, "ba6-agg64", "(b) 仿 Fig. 2(a)：BA 6 Mb/s, A-MPDU<=64 (64 KB)")
+
+    # 子图 (c)：单一包长实测插值交点随包长变化（小包区标注无交点原因）
+    variant_styles = (
+        ("ba24-mpdu8", "#0072b2", "-", "o", "BA 24M + A-MPDU<=8"),
+        ("ba24-agg64", "#009e73", "--", "s", "BA 24M + A-MPDU<=64"),
+        ("ba6-mpdu8", "#d95f02", "-", "^", "BA 6M + A-MPDU<=8"),
+        ("ba6-agg64", "#c1121f", "--", "D", "BA 6M + A-MPDU<=64"),
+    )
+    sizes_sorted = sorted({int(r["packet_bytes"]) for r in p_sizes})
+    ax_size.axvspan(80, 420, color="#edf2f4", alpha=0.85, zorder=0)
+    ax_size.text(250, 34.5, "100-300 B 小包区\n单包固定前导+确认开销主导\nHCM 全程比 LCM 更费电\n（无功率交叉点）",
+                 ha="center", va="center", fontsize=8.4, color="#2b2d42",
+                 bbox={"boxstyle": "round,pad=0.35", "facecolor": "white", "edgecolor": "#8d99ae", "alpha": 0.9})
+    for vkey, col, ls, mk, lbl in variant_styles:
+        xs, ys = [], []
+        for sz in sizes_sorted:
+            srow = size_index.get((vkey, sz))
+            if srow and srow["interp_crossover_mbps"] != "":
+                xs.append(sz)
+                ys.append(float(srow["interp_crossover_mbps"]))
+        if xs:
+            ax_size.plot(xs, ys, linestyle=ls, linewidth=1.9, marker=mk, markersize=5.5, color=col, label=lbl)
+
+    ax_size.axhline(31.0, color="#5c6b73", linestyle=":", linewidth=1.2, label="论文合并回归 (31 Mb/s)")
+    ax_size.axhline(20.91, color="#2b2d42", linestyle="-.", linewidth=1.1, alpha=0.8, label="E5 1500B 泊松 (20.91 Mb/s)")
+    ax_size.set_xticks(sizes_sorted)
+    ax_size.set_xlim(60, 1560)
+    ax_size.set_ylim(17.5, 55.5)
+    ax_size.set_xlabel("应用层载荷包长（Bytes）")
+    ax_size.set_ylabel("单包长实测插值交叉点（Mb/s）")
+    ax_size.set_title("(c) 单一包长下的实测交叉点（500-1500 B）", fontweight="bold")
+    ax_size.legend(loc="upper right", fontsize=8.0, ncols=2, frameon=True)
+
+    # 子图 (d)：从 E5 (20.91 Mb/s) 到论文 ~31 Mb/s 的逐步因素归因对比（使用全样本合并回归）
+    bars: list[tuple[str, float, float, float, str]] = []
+    e5_row = fit_index.get(("e5-poisson-1500b", "e5_interp_mean"))
+    if e5_row and e5_row["crossover_mbps"] != "":
+        v = float(e5_row["crossover_mbps"])
+        bars.append(("1. E5 基线\n(1500B 泊松, BA 24M, <=8)", v, 0.07, 0.07, "#2b2d42"))
+    s1500 = size_index.get(("ba24-mpdu8", 1500))
+    if s1500 and s1500["interp_crossover_mbps"] != "":
+        v = float(s1500["interp_crossover_mbps"])
+        bars.append(("2. 改固定包间隔\n(1500B 周期, BA 24M, <=8)", v, 0.0, 0.0, "#5c6b73"))
+    for vkey, lbl, col in (
+        ("ba24-mpdu8", "3. 混合包长全样本回归\n(100-1500B, BA 24M, <=8)", "#0072b2"),
+        ("ba24-agg64", "4. 放宽聚合上限\n(100-1500B, BA 24M, <=64)", "#009e73"),
+        ("ba6-mpdu8", "5. 放慢确认帧速率\n(100-1500B, BA 6M, <=8)", "#d95f02"),
+        ("ba6-agg64", "6. 慢确认 + 宽聚合\n(100-1500B, BA 6M, <=64)", "#c1121f"),
+    ):
+        fr = fit_index.get((vkey, "all_points"))
+        if fr and fr["crossover_mbps"] != "":
+            v = float(fr["crossover_mbps"])
+            lo = v - float(fr["bootstrap_ci95_low"]) if fr["bootstrap_ci95_low"] != "" else 0.0
+            hi = float(fr["bootstrap_ci95_high"]) - v if fr["bootstrap_ci95_high"] != "" else 0.0
+            bars.append((lbl, v, max(0.0, lo), max(0.0, hi), col))
+
+    ypos = list(range(len(bars)))
+    vals = [b[1] for b in bars]
+    err_lo = [b[2] for b in bars]
+    err_hi = [b[3] for b in bars]
+    b_cols = [b[4] for b in bars]
+    ax_step.barh(ypos, vals, xerr=[err_lo, err_hi], height=0.56, color=b_cols, alpha=0.9, capsize=3.5)
+    for y, v, hi in zip(ypos, vals, err_hi):
+        ax_step.text(v + hi + 0.55, y, f"{v:.2f} Mb/s", va="center", fontsize=8.8, fontweight="bold")
+    ax_step.axvline(31.0, color="#5c6b73", linestyle=":", linewidth=1.3)
+    ax_step.set_yticks(ypos, [b[0] for b in bars], fontsize=8.4)
+    ax_step.invert_yaxis()
+    max_right = max(v + hi for v, hi in zip(vals, err_hi))
+    ax_step.set_xlim(0, max(max_right, 34.0) * 1.18)
+    ax_step.set_xlabel("实测 / 回归功率交叉点 G*（Mb/s，误差棒为 95% Bootstrap CI）")
+    ax_step.set_title("(d) 从 20.91 Mb/s 到 31 Mb/s 附近的逐步归因拆解", fontweight="bold")
+
+    fig.suptitle("论文 Fig. 2(a) 静态功率交叉复现与场景差异归因（HE SU 500 ms 实测）", fontsize=14, fontweight="bold")
+    return fig
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=DATA_DIR)
@@ -368,6 +497,12 @@ def main():
         ):
             if suite in suites:
                 figures.append((name, draw(summary)))
+    paper_fit_table = data / "paper-crossover-fits.csv"
+    if paper_fit_table.is_file():
+        p_seeds = read_csv(data / "paper-crossover-seeds.csv")
+        p_fits = read_csv(paper_fit_table)
+        p_sizes = read_csv(data / "paper-crossover-by-size.csv")
+        figures.append(("05-paper-crossover-replication", draw_fig5_paper_crossover(p_seeds, p_fits, p_sizes)))
     if not figures:
         parser.error(f"No CA-SDPS result tables to plot in {args.data}")
     fig_dir = args.data / "figure"

@@ -28,6 +28,8 @@ from ca_sdps_design import (
     HCM,
     HYST,
     LCM,
+    PAPER_PACKET_BYTES,
+    PAPER_VARIANTS,
     POWERS,
     Scenario,
     build_scenarios,
@@ -90,6 +92,35 @@ CROSSING_COLUMNS = (
     "rf", "rf_label_zh", "common_min_mbps", "common_max_mbps", "lcm_max_goodput_mbps", "hcm_max_goodput_mbps",
     "crossover_mbps", "bootstrap_ci95_low", "bootstrap_ci95_high", "crossover_shift_mbps",
     "smallest_hcm_minus_lcm_w", "largest_hcm_minus_lcm_w",
+)
+
+PAPER_SEED_COLUMNS = (
+    "config_variant", "ack_rate_mbps", "ampdu_max_mpdus", "ampdu_max_bytes",
+    "arrival_mode", "packet_bytes", "interval_us", "nominal_load_mbps",
+    "seed", "policy", "window_us",
+    "goodput_mbps", "power_w_per_ap", "complete_energy_j", "window_energy_j", "drain_energy_j",
+    "mean_delay_ms", "p95_delay_ms",
+    "idle_pct", "tx_pct", "rx_pct", "dl_mean_mpdus_per_ppdu",
+    "generated", "delivered_window", "delivered_final", "backlog_window", "dropped_final",
+    "input_sha256",
+)
+
+PAPER_FIT_COLUMNS = (
+    "config_variant", "variant_label_zh", "ack_rate_mbps", "ampdu_max_mpdus", "fit_scope",
+    "n_lcm", "n_hcm", "common_min_mbps", "common_max_mbps", "lcm_max_goodput_mbps", "hcm_max_goodput_mbps",
+    "lcm_intercept_w", "lcm_slope_w_per_mbps", "lcm_r2",
+    "hcm_intercept_w", "hcm_slope_w_per_mbps", "hcm_r2",
+    "crossover_mbps", "supported_in_common_range",
+    "seed_min_mbps", "seed_max_mbps", "bootstrap_ci95_low", "bootstrap_ci95_high",
+)
+
+PAPER_SIZE_COLUMNS = (
+    "config_variant", "ack_rate_mbps", "ampdu_max_mpdus", "packet_bytes",
+    "n_intervals", "unsaturated_intervals",
+    "min_goodput_mbps", "lcm_max_goodput_mbps", "hcm_max_goodput_mbps",
+    "lcm_mean_ampdu", "hcm_mean_ampdu", "lcm_mean_rx_pct", "hcm_mean_rx_pct",
+    "interp_crossover_mbps", "ols_crossover_mbps", "within_observed_range",
+    "lcm_intercept_w", "lcm_slope_w_per_mbps", "hcm_intercept_w", "hcm_slope_w_per_mbps",
 )
 
 
@@ -180,6 +211,9 @@ def account_energy(name: str, rows: list[dict[str, str]], initial: dict[str, str
             "switch_energy_uj": sw_win,
             "hcm_ns": hcm_ns,
             "switches_completed": sum(s["finish_ns"] <= end_ns for s in sfu_switches),
+            "idle_ns": durations["idle_ns"],
+            "tx_ns": durations["tx_ns"],
+            "rx_ns": durations["rx_ns"],
         }
 
     net_summary = by_summary(rows, "WIFI_AP_ENERGY_NETWORK")
@@ -307,7 +341,7 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
         drain_j = float(energy["drain_uj"]) / 1e6
         power_w_per_ap = float(energy["window_uj"]) * 1_000.0 / (end_ns * scenario.sfus)
 
-        results.append({
+        row_out = {
             "suite": scenario.suite,
             "scenario": scenario.name,
             "seed": seed,
@@ -351,7 +385,23 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
             "pon_actual_bytes": int(audit_row["actual_bytes"]),
             "input_sha256": input_sha,
             "rf_sha256": rf_sha,
-        })
+        }
+        if scenario.suite == "05-paper-crossover":
+            total_ns = end_ns * scenario.sfus
+            row_out.update({
+                "config_variant": scenario.config_variant,
+                "ack_rate_mbps": scenario.ack_rate_mbps,
+                "ampdu_max_mpdus": scenario.ampdu_max_mpdus,
+                "ampdu_max_bytes": scenario.ampdu_max_bytes,
+                "arrival_mode": scenario.arrival_mode,
+                "packet_bytes": scenario.packet_bytes,
+                "interval_us": scenario.interval_us,
+                "nominal_load_mbps": scenario.per_ap_mbps,
+                "idle_pct": round(100.0 * int(energy["idle_ns"]) / total_ns, 4),
+                "tx_pct": round(100.0 * int(energy["tx_ns"]) / total_ns, 4),
+                "rx_pct": round(100.0 * int(energy["rx_ns"]) / total_ns, 4),
+            })
+        results.append(row_out)
     return results
 
 
@@ -503,6 +553,273 @@ def build_suite1_crossover(audit_rows: list[dict], sec_per_rows: list[dict]) -> 
     return suite1_rows, crossings
 
 
+def _fit_ols(points: list[tuple[float, float]]) -> tuple[float, float, float] | None:
+    """最小二乘线性回归 y = a + b * x，返回 (intercept, slope, r2)。"""
+    if len(points) < 2:
+        return None
+    mx = math.fsum(x for x, _ in points) / len(points)
+    my = math.fsum(y for _, y in points) / len(points)
+    sxx = math.fsum((x - mx) ** 2 for x, _ in points)
+    if sxx <= 1e-12:
+        return None
+    slope = math.fsum((x - mx) * (y - my) for x, y in points) / sxx
+    intercept = my - slope * mx
+    ss_res = math.fsum((y - (intercept + slope * x)) ** 2 for x, y in points)
+    ss_tot = math.fsum((y - my) ** 2 for _, y in points)
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 1e-12 else 1.0
+    return intercept, slope, r2
+
+
+def _ols_intersection(lcm_pts: list[tuple[float, float]], hcm_pts: list[tuple[float, float]]):
+    lcm_fit = _fit_ols(lcm_pts)
+    hcm_fit = _fit_ols(hcm_pts)
+    if lcm_fit is None or hcm_fit is None:
+        return None, lcm_fit, hcm_fit
+    denom = lcm_fit[1] - hcm_fit[1]
+    if abs(denom) <= 1e-12:
+        return None, lcm_fit, hcm_fit
+    return (hcm_fit[0] - lcm_fit[0]) / denom, lcm_fit, hcm_fit
+
+
+def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    """核验 E5 归档一致性，并对论文式固定间隔 × 多包长扫描执行合并回归与分包长拆解。"""
+    e5_clear: list[dict] = []
+    if E5_CROSSOVER_SEEDS.is_file():
+        with E5_CROSSOVER_SEEDS.open(encoding="utf-8", newline="") as f:
+            e5_clear = [
+                r for r in csv.DictReader(f)
+                if r["sfu_id"] == "ALL" and r["direction"] == "BOTH" and r["ac"] == "ALL"
+                and r["power_profile"] == "paper" and r["rf"] == "clear"
+            ]
+        e5_index = {(int(r["configured_load_per_ap_mbps"]), int(r["seed"]), r["policy"]): r for r in e5_clear}
+        for check in audit_rows:
+            key = (int(check["configured_load_per_ap_mbps"]), int(check["seed"]), check["policy"])
+            ref = e5_index[key]
+            require(
+                abs(float(ref["power_w_per_ap"]) - check["power_w_per_ap"]) < 1e-6
+                and abs(float(ref["goodput_mbps"]) - check["goodput_mbps"]) < 1e-6
+                and abs(float(ref["mean_ms"]) - check["mean_delay_ms"]) < 1e-5,
+                f"Suite 5 E5 archive spot-check mismatch for {key}",
+            )
+
+    # 核查每个 (variant, size, interval, seed) 的静态两档输入哈希严格一致
+    paired_cells: dict[tuple[str, int, int, int], dict[str, dict]] = defaultdict(dict)
+    for r in paper_rows:
+        cell_key = (r["config_variant"], int(r["packet_bytes"]), int(r["interval_us"]), int(r["seed"]))
+        require(r["policy"] not in paired_cells[cell_key], f"Duplicate paper crossover cell {cell_key}/{r['policy']}")
+        paired_cells[cell_key][r["policy"]] = r
+    for cell_key, pol_map in paired_cells.items():
+        require(
+            set(pol_map.keys()) == {LCM, HCM}
+            and pol_map[LCM]["input_sha256"] == pol_map[HCM]["input_sha256"],
+            f"Unpaired or mismatched input in {cell_key}",
+        )
+
+    seed_table = sorted(
+        ({col: r[col] for col in PAPER_SEED_COLUMNS} for r in paper_rows),
+        key=lambda x: (x["config_variant"], x["packet_bytes"], x["interval_us"], x["seed"], x["policy"]),
+    )
+
+    variant_labels = {
+        "ba24-mpdu8": "BA 24 Mb/s + A-MPDU≤8（默认 MAC）",
+        "ba24-agg64": "BA 24 Mb/s + A-MPDU≤64 (64 KB)",
+        "ba6-mpdu8": "BA 6 Mb/s + A-MPDU≤8",
+        "ba6-agg64": "BA 6 Mb/s + A-MPDU≤64 (64 KB)",
+    }
+
+    fit_rows: list[dict] = []
+    # 先写入 E5 1500B 泊松无干扰参考行（分段插值与共同未饱和区间 OLS）
+    if e5_clear:
+        loads = sorted({int(r["configured_load_per_ap_mbps"]) for r in e5_clear})
+        lcm_mean = sorted(
+            (mean(float(c["goodput_mbps"]) for c in e5_clear if c["policy"] == LCM and int(c["configured_load_per_ap_mbps"]) == ld),
+             mean(float(c["power_w_per_ap"]) for c in e5_clear if c["policy"] == LCM and int(c["configured_load_per_ap_mbps"]) == ld))
+            for ld in loads
+        )
+        hcm_mean = sorted(
+            (mean(float(c["goodput_mbps"]) for c in e5_clear if c["policy"] == HCM and int(c["configured_load_per_ap_mbps"]) == ld),
+             mean(float(c["power_w_per_ap"]) for c in e5_clear if c["policy"] == HCM and int(c["configured_load_per_ap_mbps"]) == ld))
+            for ld in loads
+        )
+        interp_x, low, high, _, _ = _find_crossover(lcm_mean, hcm_mean)
+        e5_unsat_lcm = [(float(r["goodput_mbps"]), float(r["power_w_per_ap"]))
+                        for r in e5_clear if r["policy"] == LCM and int(r["configured_load_per_ap_mbps"]) <= 60]
+        e5_unsat_hcm = [(float(r["goodput_mbps"]), float(r["power_w_per_ap"]))
+                        for r in e5_clear if r["policy"] == HCM and int(r["configured_load_per_ap_mbps"]) <= 60]
+        ols_x, l_fit, h_fit = _ols_intersection(e5_unsat_lcm, e5_unsat_hcm)
+        for scope_name, cross_val in (("e5_interp_mean", interp_x), ("e5_ols_le_60", ols_x)):
+            if l_fit and h_fit and cross_val is not None:
+                fit_rows.append({
+                    "config_variant": "e5-poisson-1500b",
+                    "variant_label_zh": "E5 基线：1500 B 泊松（BA 24M, A-MPDU≤8）",
+                    "ack_rate_mbps": 24,
+                    "ampdu_max_mpdus": 8,
+                    "fit_scope": scope_name,
+                    "n_lcm": len(e5_unsat_lcm),
+                    "n_hcm": len(e5_unsat_hcm),
+                    "common_min_mbps": round(low, 4),
+                    "common_max_mbps": round(high, 4),
+                    "lcm_max_goodput_mbps": round(max(x for x, _ in lcm_mean), 4),
+                    "hcm_max_goodput_mbps": round(max(x for x, _ in hcm_mean), 4),
+                    "lcm_intercept_w": round(l_fit[0], 6),
+                    "lcm_slope_w_per_mbps": round(l_fit[1], 6),
+                    "lcm_r2": round(l_fit[2], 6),
+                    "hcm_intercept_w": round(h_fit[0], 6),
+                    "hcm_slope_w_per_mbps": round(h_fit[1], 6),
+                    "hcm_r2": round(h_fit[2], 6),
+                    "crossover_mbps": round(cross_val, 4),
+                    "supported_in_common_range": True,
+                    "seed_min_mbps": "",
+                    "seed_max_mbps": "",
+                    "bootstrap_ci95_low": "",
+                    "bootstrap_ci95_high": "",
+                })
+
+    def is_pair_unsaturated(pair_map: dict[str, dict]) -> bool:
+        l_row, h_row = pair_map[LCM], pair_map[HCM]
+        nom = float(l_row["nominal_load_mbps"])
+        return (
+            l_row["backlog_window"] <= 2 and h_row["backlog_window"] <= 2
+            and l_row["dropped_final"] == 0 and h_row["dropped_final"] == 0
+            and abs(l_row["goodput_mbps"] - h_row["goodput_mbps"]) <= max(0.5, 0.015 * nom)
+        )
+
+    size_rows: list[dict] = []
+    for variant_key, ack_rate, max_mpdus, _ in PAPER_VARIANTS:
+        v_rows = [r for r in paper_rows if r["config_variant"] == variant_key]
+        if not v_rows:
+            continue
+        seeds_present = sorted({int(r["seed"]) for r in v_rows})
+        grid_keys = sorted({(int(r["packet_bytes"]), int(r["interval_us"])) for r in v_rows})
+
+        def select_scope(scope: str, subset_rows: list[dict]) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+            if scope == "all_points":
+                l_pts = [(r["goodput_mbps"], r["power_w_per_ap"]) for r in subset_rows if r["policy"] == LCM]
+                h_pts = [(r["goodput_mbps"], r["power_w_per_ap"]) for r in subset_rows if r["policy"] == HCM]
+                return l_pts, h_pts
+            if scope == "goodput_le_80":
+                l_pts = [(r["goodput_mbps"], r["power_w_per_ap"]) for r in subset_rows if r["policy"] == LCM and r["goodput_mbps"] <= 80.0]
+                h_pts = [(r["goodput_mbps"], r["power_w_per_ap"]) for r in subset_rows if r["policy"] == HCM and r["goodput_mbps"] <= 80.0]
+                return l_pts, h_pts
+            # paired_unsaturated
+            l_pts, h_pts = [], []
+            by_cell: dict[tuple[int, int, int], dict[str, dict]] = defaultdict(dict)
+            for r in subset_rows:
+                by_cell[int(r["packet_bytes"]), int(r["interval_us"]), int(r["seed"])][r["policy"]] = r
+            for pm in by_cell.values():
+                if len(pm) == 2 and is_pair_unsaturated(pm):
+                    l_pts.append((pm[LCM]["goodput_mbps"], pm[LCM]["power_w_per_ap"]))
+                    h_pts.append((pm[HCM]["goodput_mbps"], pm[HCM]["power_w_per_ap"]))
+            return l_pts, h_pts
+
+        for scope in ("all_points", "goodput_le_80", "paired_unsaturated"):
+            l_pts, h_pts = select_scope(scope, v_rows)
+            cross, l_fit, h_fit = _ols_intersection(l_pts, h_pts)
+            if l_fit is None or h_fit is None:
+                continue
+            low = max(min(x for x, _ in l_pts), min(x for x, _ in h_pts))
+            high = min(max(x for x, _ in l_pts), max(x for x, _ in h_pts))
+            supported = cross is not None and low <= cross <= high
+
+            seed_crosses = []
+            for sd in seeds_present:
+                sl, sh = select_scope(scope, [r for r in v_rows if int(r["seed"]) == sd])
+                sc, _, _ = _ols_intersection(sl, sh)
+                if sc is not None:
+                    seed_crosses.append(sc)
+
+            # 对 (packet_bytes, interval_us) 网格单元做 1000 次整群重采样，量化网格抽样置信区间
+            by_grid: dict[tuple[int, int], list[dict]] = defaultdict(list)
+            for r in v_rows:
+                by_grid[int(r["packet_bytes"]), int(r["interval_us"])].append(r)
+            rng = Random(f"paper-bootstrap:{variant_key}:{scope}")
+            boot_vals: list[float] = []
+            for _ in range(1_000):
+                picked_rows: list[dict] = []
+                for _ in grid_keys:
+                    gk = rng.choice(grid_keys)
+                    picked_rows.extend(by_grid[gk])
+                bl, bh = select_scope(scope, picked_rows)
+                bc, _, _ = _ols_intersection(bl, bh)
+                if bc is not None:
+                    boot_vals.append(bc)
+            boot_vals.sort()
+            ci_lo = boot_vals[int(0.025 * len(boot_vals))] if boot_vals else None
+            ci_hi = boot_vals[int(0.975 * len(boot_vals))] if boot_vals else None
+
+            fit_rows.append({
+                "config_variant": variant_key,
+                "variant_label_zh": variant_labels[variant_key],
+                "ack_rate_mbps": ack_rate,
+                "ampdu_max_mpdus": max_mpdus,
+                "fit_scope": scope,
+                "n_lcm": len(l_pts),
+                "n_hcm": len(h_pts),
+                "common_min_mbps": round(low, 4),
+                "common_max_mbps": round(high, 4),
+                "lcm_max_goodput_mbps": round(max(x for x, _ in l_pts), 4),
+                "hcm_max_goodput_mbps": round(max(x for x, _ in h_pts), 4),
+                "lcm_intercept_w": round(l_fit[0], 6),
+                "lcm_slope_w_per_mbps": round(l_fit[1], 6),
+                "lcm_r2": round(l_fit[2], 6),
+                "hcm_intercept_w": round(h_fit[0], 6),
+                "hcm_slope_w_per_mbps": round(h_fit[1], 6),
+                "hcm_r2": round(h_fit[2], 6),
+                "crossover_mbps": round(cross, 4) if cross is not None else "",
+                "supported_in_common_range": supported,
+                "seed_min_mbps": round(min(seed_crosses), 4) if seed_crosses else "",
+                "seed_max_mbps": round(max(seed_crosses), 4) if seed_crosses else "",
+                "bootstrap_ci95_low": round(ci_lo, 4) if ci_lo is not None else "",
+                "bootstrap_ci95_high": round(ci_hi, 4) if ci_hi is not None else "",
+            })
+
+        # 按单一包长分别求插值交点与未饱和 OLS 交点
+        for pkt_bytes in PAPER_PACKET_BYTES:
+            s_rows = [r for r in v_rows if int(r["packet_bytes"]) == pkt_bytes]
+            ipis = sorted({int(r["interval_us"]) for r in s_rows})
+            lcm_curve, hcm_curve = [], []
+            for ipi in ipis:
+                lc = [r for r in s_rows if r["policy"] == LCM and int(r["interval_us"]) == ipi]
+                hc = [r for r in s_rows if r["policy"] == HCM and int(r["interval_us"]) == ipi]
+                lcm_curve.append((mean(x["goodput_mbps"] for x in lc), mean(x["power_w_per_ap"] for x in lc)))
+                hcm_curve.append((mean(x["goodput_mbps"] for x in hc), mean(x["power_w_per_ap"] for x in hc)))
+            lcm_curve.sort()
+            hcm_curve.sort()
+            interp_c, s_low, s_high, _, _ = _find_crossover(lcm_curve, hcm_curve)
+
+            unsat_l, unsat_h = select_scope("paired_unsaturated", s_rows)
+            ols_c, lf, hf = _ols_intersection(unsat_l, unsat_h)
+            unsat_ipis = len(unsat_l) // max(1, len(seeds_present))
+            in_range = ols_c is not None and s_low <= ols_c <= s_high
+
+            l_all = [r for r in s_rows if r["policy"] == LCM]
+            h_all = [r for r in s_rows if r["policy"] == HCM]
+            size_rows.append({
+                "config_variant": variant_key,
+                "ack_rate_mbps": ack_rate,
+                "ampdu_max_mpdus": max_mpdus,
+                "packet_bytes": pkt_bytes,
+                "n_intervals": len(ipis),
+                "unsaturated_intervals": unsat_ipis,
+                "min_goodput_mbps": round(s_low, 4),
+                "lcm_max_goodput_mbps": round(max(x for x, _ in lcm_curve), 4),
+                "hcm_max_goodput_mbps": round(max(x for x, _ in hcm_curve), 4),
+                "lcm_mean_ampdu": round(mean(x["dl_mean_mpdus_per_ppdu"] for x in l_all), 3),
+                "hcm_mean_ampdu": round(mean(x["dl_mean_mpdus_per_ppdu"] for x in h_all), 3),
+                "lcm_mean_rx_pct": round(mean(x["rx_pct"] for x in l_all), 3),
+                "hcm_mean_rx_pct": round(mean(x["rx_pct"] for x in h_all), 3),
+                "interp_crossover_mbps": round(interp_c, 4) if interp_c is not None else "",
+                "ols_crossover_mbps": round(ols_c, 4) if ols_c is not None else "",
+                "within_observed_range": in_range,
+                "lcm_intercept_w": round(lf[0], 6) if lf else "",
+                "lcm_slope_w_per_mbps": round(lf[1], 6) if lf else "",
+                "hcm_intercept_w": round(hf[0], 6) if hf else "",
+                "hcm_slope_w_per_mbps": round(hf[1], 6) if hf else "",
+            })
+
+    return seed_table, fit_rows, size_rows
+
+
 def summarize_and_pair(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     """按 (scenario, policy) 汇总三大核心指标均值与 95% CI，并计算 CA-SDPS 对各基线/消融项的配对统计。"""
     grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
@@ -616,7 +933,11 @@ def summarize_and_pair(rows: list[dict]) -> tuple[list[dict], list[dict]]:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("all", "01-crossover", "02-interference", "03-ablation", "04-joint"), default="all")
+    parser.add_argument(
+        "--suite",
+        choices=("all", "01-crossover", "02-interference", "03-ablation", "04-joint", "05-paper-crossover"),
+        default="all",
+    )
     parser.add_argument("--phase", choices=("pilot", "formal"), default="formal")
     parser.add_argument("--jar", type=Path, default=JAR)
     parser.add_argument("--work", type=Path, default=WORK_DIR)
@@ -635,7 +956,10 @@ def main():
     t0 = monotonic()
     args.work.mkdir(parents=True, exist_ok=True)
 
-    seeds = FORMAL_SEEDS[:2] if args.phase == "pilot" else FORMAL_SEEDS
+    if args.suite == "05-paper-crossover":
+        seeds = FORMAL_SEEDS[:1] if args.phase == "pilot" else FORMAL_SEEDS[:3]
+    else:
+        seeds = FORMAL_SEEDS[:2] if args.phase == "pilot" else FORMAL_SEEDS
     scenarios = build_scenarios(args.suite)
     jobs: list[tuple[Scenario, int, str]] = [
         (scen, seed, pol)
@@ -679,6 +1003,23 @@ def main():
         write_csv(output / "ca-sdps-seeds.csv", SEED_COLUMNS, online_rows)
         write_csv(output / "ca-sdps-summary.csv", SUMMARY_COLUMNS, summaries)
         write_csv(output / "ca-sdps-paired.csv", PAIRED_COLUMNS, paired)
+
+    # 实验五（论文 Fig. 2a 静态交叉复现与敏感性归因）
+    if args.suite == "05-paper-crossover":
+        e5_audit_rows = [r for r in all_rows if r["suite"] == "05-paper-e5-audit"]
+        paper_rows = [r for r in all_rows if r["suite"] == "05-paper-crossover"]
+        p_seeds, p_fits, p_sizes = build_suite5_paper_crossover(e5_audit_rows, paper_rows)
+        write_csv(output / "paper-crossover-seeds.csv", PAPER_SEED_COLUMNS, p_seeds)
+        write_csv(output / "paper-crossover-fits.csv", PAPER_FIT_COLUMNS, p_fits)
+        write_csv(output / "paper-crossover-by-size.csv", PAPER_SIZE_COLUMNS, p_sizes)
+        print("Suite 5 paper-style static crossover fits:", flush=True)
+        for f_row in p_fits:
+            print(
+                f"  {f_row['config_variant']:18s} [{f_row['fit_scope']:18s}]: "
+                f"crossover={f_row['crossover_mbps']} Mb/s "
+                f"(CI95=[{f_row['bootstrap_ci95_low']}, {f_row['bootstrap_ci95_high']}])",
+                flush=True,
+            )
 
     manifest = {
         "suite": args.suite,

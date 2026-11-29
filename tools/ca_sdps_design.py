@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import math
 from random import Random
 
 # 策略标识常量
@@ -79,6 +80,18 @@ FROZEN_HYST_UPPER_MBPS = 33
 # 实验一补充次信道隐蔽误包静态扫描负载点（Mbps）
 SEC_PER_CROSS_LOADS = (5, 10, 15, 18, 20, 22, 25, 28, 31, 34, 37, 40, 45, 50, 55, 60, 65, 70, 80, 90)
 
+# 实验五：对标论文 Fig. 2(a) 的固定包间隔 × 多包长静态扫描网格与敏感性配置
+PAPER_PACKET_BYTES = (100, 300, 500, 700, 900, 1_100, 1_300, 1_500)
+PAPER_INTERVAL_US = (90, 160, 230, 300, 375, 450, 525, 600)
+PAPER_VARIANTS = (
+    # (variant_key, ack_rate_mbps, ampdu_max_mpdus, ampdu_max_bytes)
+    ("ba24-mpdu8", 24, 8, 65_535),
+    ("ba24-agg64", 24, 64, 65_535),
+    ("ba6-mpdu8", 6, 8, 65_535),
+    ("ba6-agg64", 6, 64, 65_535),
+)
+PAPER_E5_AUDIT_LOADS = (15, 20, 31)
+
 
 @dataclass(frozen=True)
 class RfStage:
@@ -93,7 +106,7 @@ class RfStage:
 class Scenario:
     suite: str
     name: str
-    per_ap_mbps: int
+    per_ap_mbps: int | float
     window_us: int = WINDOW_US
     sfus: int = 1
     stas_per_sfu: int = 2
@@ -108,6 +121,13 @@ class Scenario:
     policies: tuple[str, ...] = MAIN_POLICIES
     rf_stages: tuple[RfStage, ...] = ()
     load_stages: tuple[tuple[int, int, int], ...] = ()
+    arrival_mode: str = "poisson"
+    packet_bytes: int = 1_500
+    interval_us: int = 0
+    ack_rate_mbps: int = 24
+    ampdu_max_mpdus: int = 8
+    ampdu_max_bytes: int = 65_535
+    config_variant: str = "ba24-mpdu8"
 
     @property
     def associations(self) -> tuple[int, ...]:
@@ -394,6 +414,47 @@ def build_scenarios(selected_suite: str = "all") -> list[Scenario]:
         )
         scenarios.extend(b3_targets)
 
+    # 5. 实验五（独立套件）：对标论文 Fig. 2(a) 的固定间隔 × 多包长静态交叉与 BA/A-MPDU 敏感性复现
+    if selected_suite == "05-paper-crossover":
+        for check_load in PAPER_E5_AUDIT_LOADS:
+            scenarios.append(Scenario(
+                suite="05-paper-e5-audit",
+                name=f"audit-e5-clear-{check_load:03d}",
+                per_ap_mbps=check_load,
+                stas_per_sfu=1,
+                pure_be=True,
+                traffic_key=f"e5-cross-{check_load}",
+                rf="clear",
+                duty=0,
+                intensity="strong",
+                power="paper",
+                policies=STATIC_POLICIES,
+            ))
+        for variant_key, ack_rate, max_mpdus, max_bytes in PAPER_VARIANTS:
+            for pkt_bytes in PAPER_PACKET_BYTES:
+                for ipi_us in PAPER_INTERVAL_US:
+                    scenarios.append(Scenario(
+                        suite="05-paper-crossover",
+                        name=f"paper-{variant_key}-b{pkt_bytes:04d}-i{ipi_us:03d}",
+                        per_ap_mbps=round(pkt_bytes * 8.0 / ipi_us, 6),
+                        stas_per_sfu=1,
+                        pure_be=True,
+                        traffic="periodic",
+                        traffic_key=f"paper-b{pkt_bytes:04d}-i{ipi_us:03d}",
+                        rf="clear",
+                        duty=0,
+                        intensity="strong",
+                        power="paper",
+                        policies=STATIC_POLICIES,
+                        arrival_mode="periodic",
+                        packet_bytes=pkt_bytes,
+                        interval_us=ipi_us,
+                        ack_rate_mbps=ack_rate,
+                        ampdu_max_mpdus=max_mpdus,
+                        ampdu_max_bytes=max_bytes,
+                        config_variant=variant_key,
+                    ))
+
     return scenarios
 
 
@@ -426,6 +487,12 @@ def _generate_stage_arrivals(workload_key: str, sfus: int, stas_per_sfu: int, up
 
 def packet_fixture(scenario: Scenario, seed: int) -> list[tuple[int, str, int, str, int]]:
     """生成整个观察窗的逐包输入序列。"""
+    if scenario.arrival_mode == "periodic":
+        if scenario.sfus != 1 or scenario.stas_per_sfu != 1 or scenario.uplink_share != 0.0 or not scenario.pure_be:
+            raise ValueError(f"{scenario.name}: periodic fixture requires single-AP single-STA pure BE DL")
+        if scenario.interval_us <= 0:
+            raise ValueError(f"{scenario.name}: periodic fixture requires positive interval_us")
+        return [(t, "DL", 1, "BE", scenario.packet_bytes) for t in range(0, scenario.window_us, scenario.interval_us)]
     if not scenario.load_stages:
         return sorted(_generate_stage_arrivals(
             scenario.workload_key, scenario.sfus, scenario.stas_per_sfu, scenario.uplink_share,
@@ -478,12 +545,14 @@ def build_properties(scenario: Scenario, seed: int, policy: str,
                      pulses: list[tuple[int, int, int, int, int, int]]) -> dict[str, str]:
     """生成可直接传给 Java ConfigLoader 的完整 .properties 键值字典。"""
     actual_policy = CA_SDPS if policy.startswith("ca-") else policy
+    ba_symbols = math.ceil((16 + 32 * 8 + 6) / (scenario.ack_rate_mbps * 4))
+    ack_timeout_us = max(60, 16 + (20 + 4 * ba_symbols) + 9)
     settings: dict[str, str] = {
         "sfu.count": str(scenario.sfus),
         "sta.count": str(len(scenario.associations)),
         "traffic.mode": "manual",
         "traffic.direction": "BOTH" if scenario.uplink_share > 0 else "DL",
-        "packet.bytes": "1500",
+        "packet.bytes": str(scenario.packet_bytes),
         # 光侧：10G 共享下行 + 2.5G 分帧上行 + GIANT 完整恢复 DBA
         "fiber.downlink.mode": "pon-shared",
         "fiber.downlink.rate.mbps": "10000",
@@ -507,13 +576,13 @@ def build_properties(scenario: Scenario, seed: int, policy: str,
         "wifi.mac.access": "edca-multi-ac",
         "wifi.mac.sifs.us": "16",
         "wifi.mac.slot.us": "9",
-        "wifi.mac.ack.rate.mbps": "24",
-        "wifi.mac.ack.timeout.us": "60",
+        "wifi.mac.ack.rate.mbps": str(scenario.ack_rate_mbps),
+        "wifi.mac.ack.timeout.us": str(ack_timeout_us),
         "wifi.mac.retry.max": "2",
         "wifi.mac.edca.seed": str(seed),
         "wifi.mac.edca.BE.aifsn": "3",
         "wifi.mac.ampdu.enabled": "true",
-        "wifi.mac.ampdu.max-mpdus": "8",
+        "wifi.mac.ampdu.max-mpdus": str(scenario.ampdu_max_mpdus),
         # 状态统计、能耗与模式切换硬件开销
         "wifi.ap.activity.enabled": "true",
         "wifi.ap.activity.window.us": str(scenario.window_us),
@@ -530,6 +599,9 @@ def build_properties(scenario: Scenario, seed: int, policy: str,
         "wifi.ap.control.period.us": "5000",
         "wifi.ap.control.ewma.alpha": "0.25",
     }
+
+    if scenario.ampdu_max_bytes != 65_535:
+        settings["wifi.mac.ampdu.max-bytes"] = str(scenario.ampdu_max_bytes)
 
     for sta_id, sfu_id in enumerate(scenario.associations, 1):
         settings[f"sta.{sta_id}.sfu.id"] = str(sfu_id)
@@ -626,6 +698,6 @@ def build_properties(scenario: Scenario, seed: int, policy: str,
             settings[prefix + "sta.id"] = str(sta_id)
         if ac != "BE":
             settings[prefix + "type"] = ac
-        if size != 1500:
+        if size != scenario.packet_bytes:
             settings[prefix + "bytes"] = str(size)
     return settings
