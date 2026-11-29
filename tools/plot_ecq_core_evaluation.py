@@ -153,10 +153,14 @@ def plot(rows, font_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--font", type=Path)
+    parser.add_argument("--seeds-only", type=Path, metavar="CSV", help="Export the selected E5 seed records without plotting")
     args = parser.parse_args()
     records = select_records(SOURCE)
+    if args.seeds_only is not None:
+        save(args.seeds_only, records)
+        print(f"Exported {len(records)} records from {len(records) // 2} seed pairs.")
+        return
     summary = summarize(records)
-    save(OUT / "seeds.csv", records)
     save(OUT / "summary.csv", summary)
     plot(summary, args.font)
     print(f"Verified {len(records) // 2} seed pairs and generated {len(summary) // len(DUTIES)} figures in PNG and SVG.")
