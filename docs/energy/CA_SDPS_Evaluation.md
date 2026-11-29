@@ -2,7 +2,7 @@
 
 ## 1. 核心结论概览
 
-基于 `codex/ca-sdps` 分支原生实现的 `CA-SDPS`（`wifi.ap.control.policy=ca-sdps`）在线控制器，本文完成了 **4 组递进实验、共 3,460 次正式 Java 离散事件仿真（10 个独立随机种子逐包/逐脉冲配对）** 以及已有 E5 静态交叉归档数据的交叉复核，围绕**完整结算总能耗 $E_{\text{complete}}$、有效成功吞吐量 $\text{Goodput}$、端到端平均报文时延 $\bar{D}_{\text{e2e}}$** 三个核心指标得出以下四点实证结论：
+基于 `ca-sdps` 分支原生实现的 `CA-SDPS`（`wifi.ap.control.policy=ca-sdps`）在线控制器，本文完成了 **4 组递进实验、共 3,460 次正式 Java 离散事件仿真（10 个独立随机种子逐包/逐脉冲配对）** 以及已有 E5 静态交叉归档数据的交叉复核，围绕**完整结算总能耗 $E_{\text{complete}}$、有效成功吞吐量 $\text{Goodput}$、端到端平均报文时延 $\bar{D}_{\text{e2e}}$** 三个核心指标得出以下四点实证结论：
 
 1. **实证揭示无线干扰驱动能耗交叉点 $G^*(\mathcal{I})$ 发生显著“双向漂移”**：
    - 无干扰基线下，20 MHz/1 SS（`LCM`）与 80 MHz/2 SS（`HCM`）的稳态平均功率交叉点为 **$20.91\text{ Mb/s}$**（95% Bootstrap CI: $[20.84, 20.98]\text{ Mb/s}$）。
@@ -22,7 +22,7 @@
 
 ## 2. 代码实现与验证清单
 
-### 2.1 新增与修改源码文件（位于 `codex/ca-sdps` 分支）
+### 2.1 新增与修改源码文件
 
 - **核心策略与预测器**：
   - `src/main/java/edu/suda/fttr/energy/CaSdpsPolicy.java`：实现 20 ms 游标滑窗次信道扫描融合与 Fréchet 上下界合成、连续两周期缺口 `CAPACITY_RECOVERY` 兜底、同等需求共同排空终点完整结算能耗对账（含扫描占空比功率与高损未完尾包估算）、往返切换溢价回本校验及 $500\,\mu\text{s}$ 最小驻留 + $25\,\mu\text{J}$ 反向滞回。
@@ -37,7 +37,7 @@
 ### 2.2 自动化校验与对账结果（全部实测通过）
 
 - **全量 JUnit 测试套件**：仓库全部单元测试与仿真集成测试（含新增 `CaSdpsPolicyTest` 4 项、`CaSdpsSimulationTest` 4 项及同刻干扰边沿回归测试）100% 通过。
-- **跨分支基线零回归对账**：运行 `python -B tools/verify_ca_sdps_base.py --reference-jar ../fttr_chap4/target/fttr-chap4-0.1.0-SNAPSHOT.jar` 通过，既有策略在包级轨迹、PON 授权与能耗账本上与基线逐项一致。
+- **跨分支基线对账**：使用 `682324a` 的参考 JAR 运行 `verify_ca_sdps_base.py`，既有策略在包级轨迹、PON 授权与能耗账本上与基线逐项一致。参考 JAR 的用法见 [底座说明](CA_SDPS_Base.md)。
 - **正式仿真逐次硬核查（3,460/3,460 通过）**：
   1. 报文守恒：`generated == delivered_final + dropped_final`，GIANT 恢复模式下 `unsettled_final == 0`；
   2. 配对公平性：同一 `(scenario, seed)` 下所有对照策略的 `input_sha256` 与 `rf_sha256` 100% 相同；
@@ -97,14 +97,14 @@
 
 ## 5. 一键复现命令
 
-在 `codex/ca-sdps` 工作树根目录（`fttr_chap4_ca_sdps`）下执行：
+在仓库根目录切到 `ca-sdps` 分支后执行。
 
 ```powershell
 # 1. 运行单元测试并打包主仿真器 JAR
-mvn test package
+mvn package
 
-# 2. 运行跨分支基线兼容性核查
-python -B tools/verify_ca_sdps_base.py --reference-jar ../fttr_chap4/target/fttr-chap4-0.1.0-SNAPSHOT.jar
+# 2. 运行底座短场景核查
+python -B tools/verify_ca_sdps_base.py
 
 # 3. 并行复现全部四组正式配对实验并重新生成图表
 python -B tools/ca_sdps_run.py --phase formal --workers 12

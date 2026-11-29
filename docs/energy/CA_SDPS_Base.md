@@ -1,6 +1,6 @@
 # CA-SDPS 开发底座验收
 
-`codex/ca-sdps` 从 `3ce93c2`（D1）签出。底座复用 FTTR、HE SU、EDCA、A-MPDU、干扰与误包、AP 能耗积分及帧交换结束后的安全切换。`power` 的旧算法和实验可用原目录重放。
+`ca-sdps` 从 `3ce93c2`（D1）签出。底座复用 FTTR、HE SU、EDCA、A-MPDU、干扰与误包、AP 能耗积分及帧交换结束后的安全切换。ECQ-SDPS 的算法和实验保存在 `ecq-sdps` 分支。
 
 ## 配置入口
 
@@ -19,7 +19,7 @@
 
 182 项 Maven 定向测试全部通过，覆盖光侧授权、帧交换、切换、报文守恒、能耗、CCA、A-MPDU、误包与只读预测。CCA 测试用 1 ms 的业务采样核对独立的 5 ms 忙时窗口，并检查次信道扫描只有完成后才进入 AP 的观测。9 项原 PON 场景的轨迹指纹及 B6 部分确认轨迹均与保留数据一致。
 
-基线短场景使用 90 ms 的 10 → 50 → 10 Mb/s 阶梯，固定种子 101 和 1500 B 报文。各策略与 `power` 的同配置重放逐包匹配，切换时间与能耗也一致。不同策略之间的时序可以不同。
+基线短场景使用 90 ms 的 10 → 50 → 10 Mb/s 阶梯，固定种子 101 和 1500 B 报文。各策略与 `682324a` 的同配置重放逐包匹配，切换时间与能耗也一致。不同策略之间的时序可以不同。
 
 | 策略 | 唯一交付 | 切换次数 | AP 能耗（J） |
 | --- | ---: | ---: | ---: |
@@ -33,8 +33,8 @@
 ## 保留数据与复现
 
 - 保留 PON 最终验收、EDCA 综合结果、A-MPDU 部分确认轨迹和 PON 不可行保障配置。 [PON 验收](../pon/PON_DBA_Final_Review.md) · [EDCA 结果](../../results/edca-acceptance) · [聚合轨迹](../../results/b6-ampdu/ampdu-event-trace.csv)
-- 从 `682324a` 保留 E5 的静态交叉原始种子结果、汇总、原图、干扰强度和阈值标定。参考功率下，无干扰交点约 20.91 Mb/s，强次信道干扰场景约 17.63 Mb/s。这些数据来自 E5 静态模式，适合继续核对交叉机理。E5 的历史重放工具在 `power`。 [静态交叉结果](../../results/e5-interference/01-crossover) · [原图](../../results/e5-interference/figures/01-power-crossover.svg) · [标定](../../results/e5-interference/threshold-calibration.csv)
-- 新目录移除 15 份阶段文档和 406 份历史结果文件。D1 及之前的阶段材料可在 `3ce93c2` 查阅，后续材料留在 `power`。
+- 从 `682324a` 保留 E5 的静态交叉原始种子结果、汇总、原图、干扰强度和阈值标定。参考功率下，无干扰交点约 20.91 Mb/s，强次信道干扰场景约 17.63 Mb/s。这些数据来自 E5 静态模式，适合继续核对交叉机理。E5 的历史重放工具在 `ecq-sdps`。 [静态交叉结果](../../results/e5-interference/01-crossover) · [原图](../../results/e5-interference/figures/01-power-crossover.svg) · [标定](../../results/e5-interference/threshold-calibration.csv)
+- D1 及之前的阶段材料可在 `3ce93c2` 查阅，后续 ECQ-SDPS 材料可在 `ecq-sdps` 的提交历史查阅。
 
 在本仓库根目录运行，生成的配置和逐事件日志位于 `target/ca-sdps-base`。
 
@@ -45,8 +45,8 @@ python -B tools/verify_pon_final.py
 python -B tools/verify_b6_ampdu_trace.py --output target/b6-ampdu-verification
 ```
 
-与旧分支进行逐包对照时，先在 `power` 目录构建 JAR，再从新目录运行下面的命令。
+与 ECQ-SDPS 逐包对照时，先用 `682324a` 构建参考 JAR 并另存，再切回 `ca-sdps` 运行。
 
 ```powershell
-python -B tools/verify_ca_sdps_base.py --reference-jar ../fttr_chap4/target/fttr-chap4-0.1.0-SNAPSHOT.jar
+python -B tools/verify_ca_sdps_base.py --reference-jar PATH_TO_REFERENCE_JAR
 ```
