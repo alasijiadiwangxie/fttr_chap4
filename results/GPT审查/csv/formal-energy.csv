@@ -1,0 +1,3 @@
+﻿scenario,seed,policy,reported_j,correct_same_end_j,correct_full_end_j,original_end_ns,actual_end_ns,last_original_activity_ns
+duty-primary-024-50,223019,fixed-threshold,4.899889514000001,4.850131034,4.850464154,526901600,526945600,499790600
+duty-primary-024-50,223019,ca-sdps,4.6027174395,4.601514799499999,4.6019775195,500278200,500322200,499937000

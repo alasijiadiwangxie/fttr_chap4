@@ -1,0 +1,155 @@
+{
+  "date": "2026-11-29",
+  "branch": "ca-sdps",
+  "commit": "8a7d09046a7c8d9519d54c54ce95bf94b704dafb",
+  "proposal": {
+    "name": "CA_SDPS_Research_Proposal.md",
+    "version": "V2.1",
+    "library_file_id": "libfile_63a34f1273408191b4319574eb72c53d"
+  },
+  "findings": {
+    "P1": 5,
+    "P2": 4
+  },
+  "production_changes": false,
+  "existing_results_modified": false,
+  "formal_probe": {
+    "scenario": "duty-primary-024-50",
+    "seed": 223019,
+    "saving_before_pct": 6.064872966031542,
+    "saving_after_pct": 5.122945487496944,
+    "scope": "single scenario and seed; not full experiment re-evaluation"
+  },
+  "reproduce_command": "& './results/261129实验1/csv/reproduce.ps1'",
+  "prior_targeted_tests": {
+    "tests": 172,
+    "failures": 0,
+    "errors": 0,
+    "classes": [
+      {
+        "name": "edu.suda.fttr.channel.CcaHistoryTest",
+        "tests": "7",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.energy.ApServicePredictionTest",
+        "tests": "5",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.energy.CaSdpsPolicyTest",
+        "tests": "4",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.entity.ApTrafficObserverTest",
+        "tests": "7",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.AmpduSimulationTest",
+        "tests": "12",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.ApAnalysisSimulationTest",
+        "tests": "4",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.ApEnergySimulationTest",
+        "tests": "18",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.ApModeControlSimulationTest",
+        "tests": "31",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.ApModeSwitchSimulationTest",
+        "tests": "24",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.CaSdpsSimulationTest",
+        "tests": "4",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.ChannelObservationSimulationTest",
+        "tests": "18",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.ExternalCcaSimulationTest",
+        "tests": "7",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.GiantRecoveryTest",
+        "tests": "6",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.SinrPerSimulationTest",
+        "tests": "13",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      },
+      {
+        "name": "edu.suda.fttr.simulator.SubchannelPerSimulationTest",
+        "tests": "12",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      }
+    ]
+  },
+  "source_sha256": {
+    "src/main/java/edu/suda/fttr/config/ConfigLoader.java": "3c02184c8cb48be771c11a411af7770c18a10b3f4c6c13b72df722ed0d3c18c8",
+    "src/main/java/edu/suda/fttr/energy/CaSdpsPolicy.java": "330a93335bdef572698f429b5ed4fb629c4728794ad1c08ed87ef88d1f2d14d2",
+    "src/main/java/edu/suda/fttr/energy/ObservedServicePrediction.java": "9d9d9e64f0d77ea07e56ac3bbe5bd42c03ce1804e9cfbb181f923c40dd36c41a",
+    "src/main/java/edu/suda/fttr/entity/ApActivity.java": "6c7a0bdff0f74a3664bbcd3625ac02e2a3a2f07770f163f20c54d886de03639c",
+    "src/main/java/edu/suda/fttr/entity/ApModeSwitch.java": "0ca0b3af11853e8030f5252420bf9052460be7e7cfabae73329ba21c3485b1ce",
+    "src/main/java/edu/suda/fttr/entity/Sfu.java": "c6222726a2062628e2fb87e0d666576d09e313a29e93ae61d4c972dd3968ae23",
+    "src/main/java/edu/suda/fttr/simulator/SimulationContext.java": "77e2999e19d46b1f58e408b6a6ef7add176b56e38014b4d338185840ed0cb29d",
+    "src/main/java/edu/suda/fttr/simulator/Simulator.java": "783180707426434ca77f307357cd9e5234fab58e400f690507a29004371d102d",
+    "tools/ca_sdps_run.py": "b76a56561f33defe2c7b8043e45fbfa033944a69f361a38de10b75f8acde853b"
+  },
+  "probe_sha256": {
+    "probe_drain.py": "8f628bd9cf97aa3f43b62759bb1b7043dc6eae52fbb722c0e6f2229f531053b6",
+    "probe_formal_energy.py": "ace4352f84ec8599d3975eb72944c6341b70165d27c8f9da3182001617576f77",
+    "reproduce.ps1": "e0d9a7669f3b93618c2904b3da0dc23a81ee84f53719f3de7196fb3fd96028a4",
+    "ReviewProbe.java": "0828c107c740887068aef7d9ba19e549c138e4d9f2c56d07e5d2029252d7c828",
+    "review_python.py": "48623f02b64d0d192122fc19cac493117005ea1c26da5e371565696e0e13684d",
+    "run_sim_probes.py": "3a30b95b628b7297172f38eda67279c4188e3602620b49f9e771ad5f49da1fc5"
+  }
+}

@@ -475,6 +475,89 @@ def draw_fig5_paper_crossover(
     return fig
 
 
+def draw_fig6_joint_ac_tcont(ac_summary: list[dict[str, str]]):
+    """图 6：FTTR 光无线联合场景下 VO/VI/BE/BK 四类业务与光侧 T-CONT 1–4 端到端时延拆解。"""
+    fig, axes = plt.subplots(2, 2, figsize=(15.0, 9.0), layout="constrained")
+    ax_mix, ax_cca = axes[0]
+    ax_ul, ax_dir = axes[1]
+
+    acs = ("VO", "VI", "BE", "BK")
+    xlabels = [f"{ac}\n(T-CONT {i})" for i, ac in enumerate(acs, 1)]
+    pols = ("always-lcm", "always-hcm", "fixed-threshold", "hysteresis", "ca-sdps")
+    idx_map = {(r["scenario"], r["policy"], r["direction"], r["ac"]): r for r in ac_summary}
+
+    def plot_both_bars(ax, scen: str, title: str, show_legend: bool):
+        width = 0.15
+        for p_i, pol in enumerate(pols):
+            offset = (p_i - (len(pols) - 1) / 2) * width
+            xs, ys, cis = [], [], []
+            for a_i, ac in enumerate(acs):
+                row = idx_map.get((scen, pol, "BOTH", ac))
+                if row:
+                    xs.append(a_i + offset)
+                    ys.append(float(row["mean_e2e_delay_ms_mean"]))
+                    cis.append(float(row["mean_e2e_delay_ms_ci95"]))
+            if xs:
+                ax.bar(xs, ys, yerr=cis, width=width * 0.92, color=POLICY_COLORS[pol],
+                       edgecolor="white", capsize=2.5, label=POLICY_ZH[pol])
+        ax.set_yscale("log")
+        ax.set_xticks(range(len(acs)), xlabels)
+        ax.set_ylabel("双向端到端平均时延（ms，对数坐标）")
+        ax.set_title(title, fontweight="bold")
+        if show_legend:
+            ax.legend(loc="upper left", fontsize=8.4, ncols=2, frameon=True)
+
+    plot_both_bars(ax_mix, "joint-4sfu-38-mixed", "(a) 4-SFU 五阶段复合干扰（38M/AP）：四类业务双向端到端时延", True)
+    plot_both_bars(ax_cca, "joint-4sfu-55-cca", "(b) 4-SFU 五阶段强 CCA 干扰（55M/AP）：四类业务双向端到端时延", False)
+
+    # 子图 (c)：上行 UL 时延拆解为“无线 EDCA 段（实色）”+“光侧 T-CONT 1–4 DBA 段（斜纹叠加）”
+    ul_pols = ("always-lcm", "fixed-threshold", "hysteresis", "ca-sdps")
+    width_ul = 0.18
+    for p_i, pol in enumerate(ul_pols):
+        offset = (p_i - (len(ul_pols) - 1) / 2) * width_ul
+        xs, w_ys, o_ys, e_cis = [], [], [], []
+        for a_i, ac in enumerate(acs):
+            row = idx_map.get(("joint-4sfu-38-mixed", pol, "UL", ac))
+            if row:
+                xs.append(a_i + offset)
+                w_ys.append(float(row["mean_wireless_delay_ms_mean"]))
+                o_ys.append(float(row["mean_optical_delay_ms_mean"]))
+                e_cis.append(float(row["mean_e2e_delay_ms_ci95"]))
+        if xs:
+            ax_ul.bar(xs, w_ys, width=width_ul * 0.92, color=POLICY_COLORS[pol], edgecolor="white",
+                      label=f"{POLICY_ZH[pol]} (无线段)")
+            ax_ul.bar(xs, o_ys, bottom=w_ys, yerr=e_cis, width=width_ul * 0.92,
+                      color=POLICY_COLORS[pol], alpha=0.38, hatch="//", edgecolor="white", capsize=2.5,
+                      label="光侧 T-CONT DBA 段 (斜纹叠加)" if p_i == len(ul_pols) - 1 else None)
+    ax_ul.set_xticks(range(len(acs)), xlabels)
+    ax_ul.set_ylabel("上行平均时延线性拆解（ms，实色=无线 + 斜纹=光侧 DBA）")
+    ax_ul.set_title("(c) 4-SFU 复合干扰上行：无线 EDCA 与光侧 T-CONT 1-4 时延拆解", fontweight="bold")
+    ax_ul.legend(loc="upper left", fontsize=8.0, ncols=2, frameon=True)
+
+    # 子图 (d)：下行 DL vs 上行 UL (T-CONT 1–4) 分向端到端时延对比
+    dir_pols = ("fixed-threshold", "hysteresis", "ca-sdps")
+    for pol in dir_pols:
+        for d_key, ls, mk, d_lbl in (("DL", "-", "o", "下行 DL"), ("UL", "--", "^", "上行 UL (T-CONT)")):
+            xs, ys, cis = [], [], []
+            for a_i, ac in enumerate(acs):
+                row = idx_map.get(("joint-4sfu-38-mixed", pol, d_key, ac))
+                if row:
+                    xs.append(a_i)
+                    ys.append(float(row["mean_e2e_delay_ms_mean"]))
+                    cis.append(float(row["mean_e2e_delay_ms_ci95"]))
+            if xs:
+                ax_dir.errorbar(xs, ys, yerr=cis, linestyle=ls, marker=mk, markersize=5.5, linewidth=2.0,
+                                capsize=3, color=POLICY_COLORS[pol], label=f"{POLICY_ZH[pol]} - {d_lbl}")
+    ax_dir.set_yscale("log")
+    ax_dir.set_xticks(range(len(acs)), xlabels)
+    ax_dir.set_ylabel("分向端到端平均时延（ms，对数坐标）")
+    ax_dir.set_title("(d) 4-SFU 复合干扰：下行 DL 与上行 UL 分向时延对比", fontweight="bold")
+    ax_dir.legend(loc="upper left", fontsize=8.0, ncols=2, frameon=True)
+
+    fig.suptitle("FTTR 光无线联合场景：VO/VI/BE/BK 四类业务与光侧 T-CONT 1-4 端到端时延评估", fontsize=14, fontweight="bold")
+    return fig
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=DATA_DIR)
@@ -505,6 +588,9 @@ def main():
         p_fits = read_csv(paper_fit_table)
         p_sizes = read_csv(data / "paper-crossover-by-size.csv")
         figures.append(("05-paper-crossover-replication", draw_fig5_paper_crossover(p_seeds, p_fits, p_sizes)))
+    joint_ac_table = data / "joint-ac-tcont-summary.csv"
+    if joint_ac_table.is_file():
+        figures.append(("06-joint-ac-tcont-delays", draw_fig6_joint_ac_tcont(read_csv(joint_ac_table))))
     if not figures:
         parser.error(f"No CA-SDPS result tables to plot in {args.data}")
     fig_dir = args.data / "figure"

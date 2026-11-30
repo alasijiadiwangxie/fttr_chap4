@@ -1,0 +1,10 @@
+﻿id,priority,finding,file,line
+R1,P1,drain_trace_clipped,src/main/java/edu/suda/fttr/entity/ApActivity.java,156
+R2,P1,active_switch_queues_reverse,src/main/java/edu/suda/fttr/simulator/SimulationContext.java,436
+R3,P1,robust_guard_conditional,src/main/java/edu/suda/fttr/energy/CaSdpsPolicy.java,267
+R4,P1,channel_ablation_changes_estimator,src/main/java/edu/suda/fttr/energy/ObservedServicePrediction.java,149
+R5,P1,final_retention_counts_packets,tools/ca_sdps_run.py,903
+R6,P2,return_premium_wrong_idle_mode,src/main/java/edu/suda/fttr/energy/CaSdpsPolicy.java,195
+R7,P2,mixed_settlement_horizons,src/main/java/edu/suda/fttr/energy/CaSdpsPolicy.java,401
+R8,P2,scan_prefix_duration_wrong,src/main/java/edu/suda/fttr/energy/CaSdpsPolicy.java,391
+R9,P2,control_alpha_not_arrival_alpha,src/main/java/edu/suda/fttr/config/ConfigLoader.java,859

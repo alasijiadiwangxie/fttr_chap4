@@ -123,6 +123,32 @@ PAPER_SIZE_COLUMNS = (
     "lcm_intercept_w", "lcm_slope_w_per_mbps", "hcm_intercept_w", "hcm_slope_w_per_mbps",
 )
 
+TCONT_BY_AC = {
+    "VO": "T-CONT 1",
+    "VI": "T-CONT 2",
+    "BE": "T-CONT 3",
+    "BK": "T-CONT 4",
+}
+
+JOINT_AC_SEED_COLUMNS = (
+    "suite", "scenario", "seed", "policy", "power_profile", "rf", "sfus", "configured_load_per_ap_mbps",
+    "direction", "ac", "tcont_type",
+    "generated_packets", "delivered_packets", "delivery_pct",
+    "mean_e2e_delay_ms", "p95_e2e_delay_ms", "p99_e2e_delay_ms",
+    "mean_wireless_delay_ms", "mean_optical_delay_ms",
+)
+
+JOINT_AC_SUMMARY_COLUMNS = (
+    "suite", "scenario", "policy", "power_profile", "rf", "sfus", "configured_load_per_ap_mbps",
+    "direction", "ac", "tcont_type", "n_seeds",
+    "delivered_packets_mean", "delivery_pct_mean",
+    "mean_e2e_delay_ms_mean", "mean_e2e_delay_ms_ci95",
+    "p95_e2e_delay_ms_mean", "p95_e2e_delay_ms_ci95",
+    "p99_e2e_delay_ms_mean",
+    "mean_wireless_delay_ms_mean", "mean_wireless_delay_ms_ci95",
+    "mean_optical_delay_ms_mean", "mean_optical_delay_ms_ci95",
+)
+
 
 def mean_ci95(values: list[float]) -> tuple[float, float]:
     if not values:
@@ -401,6 +427,57 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
                 "tx_pct": round(100.0 * int(energy["tx_ns"]) / total_ns, 4),
                 "rx_pct": round(100.0 * int(energy["rx_ns"]) / total_ns, 4),
             })
+        if scenario.suite == "04-joint" and scenario.uplink_share > 0:
+            sfu_arrivals = {r["packet_id"]: time_ns(r) for r in events(rows, "ARRIVAL") if r.get("node") == "SFU"}
+            tcont_enqueues = {r["packet_id"]: int(r["time_ns"]) for r in events(rows, "TCONT_ENQUEUE")}
+            per_pkt_split: dict[str, tuple[float, float, float]] = {}
+            for p, t_del in delivery.items():
+                t0, _, _, p_dir, _, _ = packets[p]
+                if p_dir == "DL":
+                    t_mid = sfu_arrivals[p]
+                    opt_ns, wifi_ns = t_mid - t0, t_del - t_mid
+                else:
+                    t_mid = tcont_enqueues[p]
+                    wifi_ns, opt_ns = t_mid - t0, t_del - t_mid
+                require(
+                    opt_ns >= 0 and wifi_ns >= 0 and opt_ns + wifi_ns == t_del - t0,
+                    f"{run_id}: optical/wireless delay conservation failed on packet {p}",
+                )
+                per_pkt_split[p] = ((t_del - t0) / 1e6, wifi_ns / 1e6, opt_ns / 1e6)
+
+            ac_breakdown: list[dict] = []
+            for dir_key in ("BOTH", "DL", "UL"):
+                for ac_key in ("VO", "VI", "BE", "BK"):
+                    gen_ids = [
+                        p for p, info in packets.items()
+                        if info[2] == ac_key and (dir_key == "BOTH" or info[3] == dir_key)
+                    ]
+                    del_splits = [per_pkt_split[p] for p in gen_ids if p in per_pkt_split]
+                    e2e_vals = [x[0] for x in del_splits]
+                    wifi_vals = [x[1] for x in del_splits]
+                    opt_vals = [x[2] for x in del_splits]
+                    ac_breakdown.append({
+                        "suite": scenario.suite,
+                        "scenario": scenario.name,
+                        "seed": seed,
+                        "policy": policy,
+                        "power_profile": scenario.power,
+                        "rf": scenario.rf,
+                        "sfus": scenario.sfus,
+                        "configured_load_per_ap_mbps": scenario.per_ap_mbps,
+                        "direction": dir_key,
+                        "ac": ac_key,
+                        "tcont_type": TCONT_BY_AC[ac_key],
+                        "generated_packets": len(gen_ids),
+                        "delivered_packets": len(del_splits),
+                        "delivery_pct": round(100.0 * len(del_splits) / max(1, len(gen_ids)), 4),
+                        "mean_e2e_delay_ms": round(mean(e2e_vals), 6) if e2e_vals else 0.0,
+                        "p95_e2e_delay_ms": round(quantile(e2e_vals, 0.95), 6) if e2e_vals else 0.0,
+                        "p99_e2e_delay_ms": round(quantile(e2e_vals, 0.99), 6) if e2e_vals else 0.0,
+                        "mean_wireless_delay_ms": round(mean(wifi_vals), 6) if wifi_vals else 0.0,
+                        "mean_optical_delay_ms": round(mean(opt_vals), 6) if opt_vals else 0.0,
+                    })
+            row_out["_joint_ac_rows"] = ac_breakdown
         results.append(row_out)
     return results
 
@@ -936,6 +1013,51 @@ def summarize_and_pair(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     return summaries, paired
 
 
+def summarize_joint_ac_tcont(ac_seed_rows: list[dict]) -> list[dict]:
+    """按 (scenario, policy, direction, ac) 汇总联合场景四类业务与光侧 T-CONT 1–4 端到端时延拆解。"""
+    grouped: dict[tuple[str, str, str, str], list[dict]] = defaultdict(list)
+    order: list[tuple[str, str, str, str]] = []
+    for r in ac_seed_rows:
+        key = (r["scenario"], r["policy"], r["direction"], r["ac"])
+        if key not in grouped:
+            order.append(key)
+        grouped[key].append(r)
+
+    out: list[dict] = []
+    for key in order:
+        items = sorted(grouped[key], key=lambda x: x["seed"])
+        s0 = items[0]
+        e2e_m, e2e_ci = mean_ci95([x["mean_e2e_delay_ms"] for x in items])
+        p95_m, p95_ci = mean_ci95([x["p95_e2e_delay_ms"] for x in items])
+        wifi_m, wifi_ci = mean_ci95([x["mean_wireless_delay_ms"] for x in items])
+        opt_m, opt_ci = mean_ci95([x["mean_optical_delay_ms"] for x in items])
+        out.append({
+            "suite": s0["suite"],
+            "scenario": s0["scenario"],
+            "policy": s0["policy"],
+            "power_profile": s0["power_profile"],
+            "rf": s0["rf"],
+            "sfus": s0["sfus"],
+            "configured_load_per_ap_mbps": s0["configured_load_per_ap_mbps"],
+            "direction": s0["direction"],
+            "ac": s0["ac"],
+            "tcont_type": s0["tcont_type"],
+            "n_seeds": len(items),
+            "delivered_packets_mean": round(mean(x["delivered_packets"] for x in items), 3),
+            "delivery_pct_mean": round(mean(x["delivery_pct"] for x in items), 4),
+            "mean_e2e_delay_ms_mean": round(e2e_m, 6),
+            "mean_e2e_delay_ms_ci95": round(e2e_ci, 6),
+            "p95_e2e_delay_ms_mean": round(p95_m, 6),
+            "p95_e2e_delay_ms_ci95": round(p95_ci, 6),
+            "p99_e2e_delay_ms_mean": round(mean(x["p99_e2e_delay_ms"] for x in items), 6),
+            "mean_wireless_delay_ms_mean": round(wifi_m, 6),
+            "mean_wireless_delay_ms_ci95": round(wifi_ci, 6),
+            "mean_optical_delay_ms_mean": round(opt_m, 6),
+            "mean_optical_delay_ms_ci95": round(opt_ci, 6),
+        })
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1001,6 +1123,13 @@ def main():
             print(f"  {c['rf']:14s}: crossover={c['crossover_mbps']} Mb/s "
                   f"(CI95=[{c['bootstrap_ci95_low']}, {c['bootstrap_ci95_high']}], shift={c['crossover_shift_mbps']})", flush=True)
 
+    # 提取并弹出联合场景逐类 AC / T-CONT 1–4 细粒度时延数据（保持 SEED_COLUMNS 原样不变）
+    joint_ac_seed_rows: list[dict] = []
+    for r in all_rows:
+        extra = r.pop("_joint_ac_rows", None)
+        if extra:
+            joint_ac_seed_rows.extend(extra)
+
     # 实验二～四在线策略与消融数据汇总
     online_rows = [r for r in all_rows if r["suite"] in ("02-interference", "03-ablation", "04-joint")]
     if online_rows:
@@ -1008,6 +1137,10 @@ def main():
         write_csv(output / "ca-sdps-seeds.csv", SEED_COLUMNS, online_rows)
         write_csv(output / "ca-sdps-summary.csv", SUMMARY_COLUMNS, summaries)
         write_csv(output / "ca-sdps-paired.csv", PAIRED_COLUMNS, paired)
+    if joint_ac_seed_rows:
+        joint_ac_summary = summarize_joint_ac_tcont(joint_ac_seed_rows)
+        write_csv(output / "joint-ac-tcont-seeds.csv", JOINT_AC_SEED_COLUMNS, joint_ac_seed_rows)
+        write_csv(output / "joint-ac-tcont-summary.csv", JOINT_AC_SUMMARY_COLUMNS, joint_ac_summary)
 
     # 实验五（论文 Fig. 2a 静态交叉复现与敏感性归因）
     if args.suite == "05-paper-crossover":
