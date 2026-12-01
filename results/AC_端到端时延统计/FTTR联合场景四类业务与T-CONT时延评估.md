@@ -4,7 +4,7 @@
 
 基于 `ca-sdps` 分支的 **400 次正式双向光无线联合 Java 离散事件仿真**（覆盖 `2-SFU` 与 `4-SFU`、五阶段复合干扰与五阶段强 CCA 干扰、`12 V` 论文功率与 `B3` 硬件功率，10 个独立随机种子逐包配对），我们将每一跳数据包严格按物理边界拆分为**无线 EDCA 段**与**光侧 PON/T-CONT 段**（`VO→T-CONT 1`、`VI→T-CONT 2`、`BE→T-CONT 3`、`BK→T-CONT 4`，逐包满足 $\tau_{\text{optical}} + \tau_{\text{wireless}} \equiv \tau_{\text{e2e}}$），得出三项核心结论：
 
-1. **光无线双层优先级严格保序（`VO < VI < BE < BK`）**：
+1. **光无线双层优先级严格保序**：
    - 在全部联合场景与策略下，端到端时延均严格服从 `VO (T-CONT 1) < VI (T-CONT 2) < BE (T-CONT 3) < BK (T-CONT 4)`。
    - **光侧 GIANT DBA 差异化服务清晰可见**（以 `4-SFU` 复合干扰上行为例）：
      - **`VO → T-CONT 1`（固定带宽）**：每 `125 μs` 光帧固定下发授权，免去 REPORT–BWmap 往返等待，光侧平均时延仅 **`0.076 ms`（约 `76 μs`）**；
