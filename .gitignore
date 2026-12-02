@@ -1,6 +1,7 @@
 # 构建、仿真和绘图的本地产物
 /target/
 /output/
+/results/
 /.codex-tmp/
 __pycache__/
 *.pyc

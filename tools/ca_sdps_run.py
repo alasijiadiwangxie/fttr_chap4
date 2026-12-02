@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import math
 import os
@@ -11,6 +10,7 @@ import subprocess
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
+from dataclasses import replace
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
@@ -45,7 +45,6 @@ from verify_c_phase import endpoint_state, events, packet_inputs
 from verify_d1_mode_control import INITIAL, JAR, audit_switches
 
 WORK_DIR = ROOT / "target/ca-sdps"
-E5_CROSSOVER_SEEDS = ROOT / "results/benchmark/csv/e5-static-seeds.csv"
 
 # 双侧 95% Student-t 临界值表（df = n - 1）
 T_CRIT_95 = {
@@ -59,9 +58,10 @@ SEED_COLUMNS = (
     # 三大核心指标
     "complete_energy_j", "power_w_per_ap", "goodput_mbps", "goodput_mbps_per_ap", "mean_delay_ms",
     # 能耗拆解与辅助归因诊断字段
-    "window_energy_j", "drain_energy_j", "radio_uj", "scan_uj", "drain_uj", "switch_energy_uj",
+    "window_energy_j", "drain_energy_j", "own_complete_energy_j", "alignment_energy_j",
+    "own_settlement_ns", "common_settlement_ns", "drain_limit_us", "radio_uj", "scan_uj", "drain_uj", "switch_energy_uj",
     "generated", "delivered_window", "delivered_final", "dropped_final", "unsettled_final", "backlog_window",
-    "final_success_pct", "vo_mean_delay_ms", "p95_delay_ms",
+    "final_success_pct", "delivered_final_bits", "vo_mean_delay_ms", "p95_delay_ms",
     "switches_completed", "hcm_pct", "dl_mean_mpdus_per_ppdu",
     "capacity_requests", "economical_requests", "sinr_errors", "retries", "pon_actual_bytes",
     "input_sha256", "rf_sha256",
@@ -169,6 +169,12 @@ def quantile(values: list[float], q: float) -> float:
     return ordered[idx]
 
 
+def retains_service(subject: dict, baseline: dict) -> bool:
+    """最终交付位数和固定窗口内吞吐都至少保留基线的 99%。"""
+    return (subject["delivered_final_bits"] >= 0.99 * baseline["delivered_final_bits"]
+            and subject["goodput_mbps"] >= 0.99 * baseline["goodput_mbps"])
+
+
 def compile_trace_runner(jar: Path, work: Path) -> list[str]:
     classes = work / "classes"
     classes.mkdir(parents=True, exist_ok=True)
@@ -251,7 +257,35 @@ def account_energy(name: str, rows: list[dict[str, str]], initial: dict[str, str
     return totals
 
 
+class DrainTimeout(ValueError):
+    pass
+
+
 def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str], Path]) -> list[dict]:
+    items, command, work_root = batch_spec
+    signature = (repr(items).encode() + Path(__file__).read_bytes()
+                 + (ROOT / "tools/ca_sdps_design.py").read_bytes()
+                 + Path(command[3].split(os.pathsep)[0]).read_bytes())
+    cache = work_root / "verified-batches" / (sha256(signature).hexdigest() + ".json")
+    if cache.is_file():
+        return json.loads(cache.read_text(encoding="utf-8"))
+    while True:
+        try:
+            result = _evaluate_batch((items, command, work_root))
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            temporary = cache.with_suffix(".tmp")
+            temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(cache)
+            return result
+        except DrainTimeout:
+            if max(s.drain_guard_us for s, _, _ in items) >= 5_200_000:
+                raise
+            # 整个配对组一起延长，所有策略仍共用相同业务与干扰环境。
+            items = [(replace(s, drain_guard_us=s.drain_guard_us * 2), seed, policy)
+                     for s, seed, policy in items]
+
+
+def _evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str], Path]) -> list[dict]:
     """单工作进程内打包写出配置、调用一次 CaTrace 执行批处理并完成全量对账。"""
     items, command, work_root = batch_spec
     pid_dir = work_root / f"worker-{os.getpid()}"
@@ -280,6 +314,21 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
         err = proc.stderr.decode("utf-8", errors="replace")
         raise RuntimeError(f"CaTrace batch failed: {err}")
 
+    # 一批包含同场景同种子的全部策略；先确定业务交换的共同结算时刻。
+    own_ends: dict[str, int] = {}
+    common_ends: dict[tuple[str, int], int] = {}
+    for scenario, seed, policy, run_id, settings, pulses, cfg_path, log_path, keep_files in prepared:
+        rows = parse_trace(log_path.read_text(encoding="utf-8"))
+        business_ids = set(packet_inputs(rows, settings))
+        terminal = [time_ns(r) for r in rows if r.get("packet_id") in business_ids and r.get("event") in
+                    ("DELIVERED", "WIFI_RETRY_LIMIT_DROP", "WIFI_COLLISION_DROP", "WIFI_MAC_SUCCESS")]
+        own = max(scenario.window_us * 1_000, *terminal)
+        if own > scenario.drain_limit_us * 1_000:
+            raise DrainTimeout(f"{run_id}: drain timeout at {scenario.drain_limit_us} us")
+        own_ends[run_id] = own
+        key = scenario.name, seed
+        common_ends[key] = max(common_ends.get(key, 0), own)
+
     results: list[dict] = []
     for scenario, seed, policy, run_id, settings, pulses, cfg_path, log_path, keep_files in prepared:
         raw = log_path.read_text(encoding="utf-8")
@@ -298,23 +347,22 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
             if r.get("event") in ("DELIVERED", "WIFI_RETRY_LIMIT_DROP", "WIFI_COLLISION_DROP")
         }
         unsettled = set(packets) - terminal_ids
-        require(not unsettled, f"{run_id}: unexpected unsettled packets ({len(unsettled)}) under giant-complete-recovery")
+        if unsettled:
+            raise DrainTimeout(f"{run_id}: {len(unsettled)} unsettled packets")
 
         delivery, drops, _ = endpoint_state(run_id, rows, packets)
         require(len(packets) == len(delivery) + len(drops), f"{run_id}: packet conservation violated")
 
         initial = {r["sfu_id"]: r["current_mode"] for r in events(rows, INITIAL)}
         switches = audit_switches(run_id, rows, settings, end_ns)
-        drained_ns = max(
-            end_ns,
-            *(delivery.values() or (end_ns,)),
-            *(drops.values() or (end_ns,)),
-            *(time_ns(r) for r in events(rows, "WIFI_AP_ACTIVITY_CHANGE")),
-        )
-        energy = account_energy(run_id, rows, initial, end_ns, drained_ns, switches, settings, scenario.power)
+        own_ns = own_ends[run_id]
+        common_ns = common_ends[scenario.name, seed]
+        own_energy = account_energy(run_id, rows, initial, end_ns, own_ns, switches, settings, scenario.power)
+        energy = account_energy(run_id, rows, initial, end_ns, common_ns, switches, settings, scenario.power)
 
         # 统计三大核心指标
-        window_bits = sum(packets[p][1] * 8 for p, t_del in delivery.items() if t_del <= end_ns)
+        window_bits = sum(packets[p][1] * 8 for p, t_del in delivery.items() if t_del < end_ns)
+        final_bits = sum(packets[p][1] * 8 for p in delivery)
         goodput_mbps = window_bits * 1_000.0 / end_ns
         all_delays_ms = [(delivery[p] - packets[p][0]) / 1e6 for p in delivery]
         vo_delays_ms = [(delivery[p] - packets[p][0]) / 1e6 for p in delivery if packets[p][2] == "VO"]
@@ -322,8 +370,8 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
         vo_mean_delay_ms = mean(vo_delays_ms) if vo_delays_ms else 0.0
         p95_delay_ms = quantile(all_delays_ms, 0.95)
 
-        delivered_win = sum(t_del <= end_ns for t_del in delivery.values())
-        dropped_win = sum(t_drop <= end_ns for t_drop in drops.values())
+        delivered_win = sum(t_del < end_ns for t_del in delivery.values())
+        dropped_win = sum(t_drop < end_ns for t_drop in drops.values())
         backlog_win = len(packets) - delivered_win - dropped_win
 
         # 统计下行平均 A-MPDU 聚合深度
@@ -331,7 +379,7 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
         dl_ppdu_keys = set()
         dl_mpdu_attempts = 0
         for r in events(rows, "WIFI_MAC_ATTEMPT"):
-            if r["packet_id"] in dl_packets and time_ns(r) <= end_ns:
+            if r["packet_id"] in dl_packets and time_ns(r) < end_ns:
                 dl_mpdu_attempts += 1
                 dl_ppdu_keys.add((r["sfu_id"], time_ns(r)))
         mean_ampdu = dl_mpdu_attempts / len(dl_ppdu_keys) if dl_ppdu_keys else 0.0
@@ -388,6 +436,11 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
             "mean_delay_ms": round(mean_delay_ms, 6),
             "window_energy_j": round(win_j, 8),
             "drain_energy_j": round(drain_j, 8),
+            "own_complete_energy_j": round(float(own_energy["complete_uj"]) / 1e6, 8),
+            "alignment_energy_j": round(float(energy["complete_uj"] - own_energy["complete_uj"]) / 1e6, 8),
+            "own_settlement_ns": own_ns,
+            "common_settlement_ns": common_ns,
+            "drain_limit_us": scenario.drain_limit_us,
             "radio_uj": float(energy["radio_uj"]),
             "scan_uj": float(energy["scan_uj"]),
             "drain_uj": float(energy["drain_uj"]),
@@ -399,6 +452,7 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
             "unsettled_final": len(unsettled),
             "backlog_window": backlog_win,
             "final_success_pct": round(100.0 * len(delivery) / max(1, len(packets)), 4),
+            "delivered_final_bits": final_bits,
             "vo_mean_delay_ms": round(vo_mean_delay_ms, 6),
             "p95_delay_ms": round(p95_delay_ms, 6),
             "switches_completed": int(energy["switches_completed"]),
@@ -509,44 +563,15 @@ def _find_crossover(lcm_curve: list[tuple[float, float]], hcm_curve: list[tuple[
         if da * db < 0:
             crossing = a + (b - a) * (-da) / (db - da)
             break
+    if crossing is None and diffs[high] == 0:
+        crossing = high
     return crossing, low, high, min(diffs.values()), max(diffs.values())
 
 
-def build_suite1_crossover(audit_rows: list[dict], sec_per_rows: list[dict]) -> tuple[list[dict], list[dict]]:
-    """合并已验真的 E5 四频段静态交叉数据与新增次信道隐蔽误包（secondary-per）数据，计算交叉点及 Bootstrap CI。"""
+def build_suite1_crossover(rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """从当前模型重跑的五类干扰数据计算交叉点及 Bootstrap CI。"""
     suite1_rows: list[dict] = []
-    if E5_CROSSOVER_SEEDS.is_file():
-        with E5_CROSSOVER_SEEDS.open(encoding="utf-8", newline="") as f:
-            e5_raw = [
-                r for r in csv.DictReader(f)
-                if r["sfu_id"] == "ALL" and r["direction"] == "BOTH" and r["ac"] == "ALL" and r["power_profile"] == "paper"
-            ]
-        # 用本次实跑的 audit_rows 对账验证完全一致
-        e5_index = {(r["rf"], int(r["configured_load_per_ap_mbps"]), int(r["seed"]), r["policy"]): r for r in e5_raw}
-        for check in audit_rows:
-            key = (check["rf"], int(check["configured_load_per_ap_mbps"]), int(check["seed"]), check["policy"])
-            ref = e5_index[key]
-            require(
-                abs(float(ref["power_w_per_ap"]) - check["power_w_per_ap"]) < 1e-6
-                and abs(float(ref["goodput_mbps"]) - check["goodput_mbps"]) < 1e-6
-                and abs(float(ref["mean_ms"]) - check["mean_delay_ms"]) < 1e-5,
-                f"Suite 1 spot-check mismatch against E5 archive for {key}",
-            )
-        for r in e5_raw:
-            suite1_rows.append({
-                "rf": r["rf"],
-                "configured_load_mbps": int(r["configured_load_per_ap_mbps"]),
-                "seed": int(r["seed"]),
-                "policy": r["policy"],
-                "power_w_per_ap": round(float(r["power_w_per_ap"]), 8),
-                "complete_energy_j": round(float(r["complete_uj"]) / 1e6, 8),
-                "goodput_mbps": round(float(r["goodput_mbps"]), 6),
-                "mean_delay_ms": round(float(r["mean_ms"]), 6),
-                "dl_mean_mpdus_per_ppdu": round(float(r["dl_mean_mpdus_per_ppdu"] or 0.0), 4),
-                "final_success_pct": round(float(r["final_success_pct"]), 4),
-            })
-
-    for r in sec_per_rows:
+    for r in rows:
         suite1_rows.append({
             "rf": r["rf"],
             "configured_load_mbps": int(r["configured_load_per_ap_mbps"]),
@@ -659,25 +684,10 @@ def _ols_intersection(lcm_pts: list[tuple[float, float]], hcm_pts: list[tuple[fl
 
 
 def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
-    """核验 E5 归档一致性，并对论文式固定间隔 × 多包长扫描执行合并回归与分包长拆解。"""
-    e5_clear: list[dict] = []
-    if E5_CROSSOVER_SEEDS.is_file():
-        with E5_CROSSOVER_SEEDS.open(encoding="utf-8", newline="") as f:
-            e5_clear = [
-                r for r in csv.DictReader(f)
-                if r["sfu_id"] == "ALL" and r["direction"] == "BOTH" and r["ac"] == "ALL"
-                and r["power_profile"] == "paper" and r["rf"] == "clear"
-            ]
-        e5_index = {(int(r["configured_load_per_ap_mbps"]), int(r["seed"]), r["policy"]): r for r in e5_clear}
-        for check in audit_rows:
-            key = (int(check["configured_load_per_ap_mbps"]), int(check["seed"]), check["policy"])
-            ref = e5_index[key]
-            require(
-                abs(float(ref["power_w_per_ap"]) - check["power_w_per_ap"]) < 1e-6
-                and abs(float(ref["goodput_mbps"]) - check["goodput_mbps"]) < 1e-6
-                and abs(float(ref["mean_ms"]) - check["mean_delay_ms"]) < 1e-5,
-                f"Suite 5 E5 archive spot-check mismatch for {key}",
-            )
+    """用当前模拟器重跑无干扰参考，再对论文式多包长扫描做回归。"""
+    e5_clear = [r for r in audit_rows if r["rf"] == "clear"]
+    require(e5_clear and {r["policy"] for r in e5_clear} == {LCM, HCM},
+            "Suite 5 requires paired current-model clear-channel reference runs")
 
     # 核查每个 (variant, size, interval, seed) 的静态两档输入哈希严格一致
     paired_cells: dict[tuple[str, int, int, int], dict[str, dict]] = defaultdict(dict)
@@ -706,7 +716,7 @@ def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict])
     }
 
     fit_rows: list[dict] = []
-    # 先写入 E5 1500B 泊松无干扰参考行（分段插值与共同未饱和区间 OLS）
+    # 用当前模拟器独立重跑的 1500B 泊松无干扰参考行。
     if e5_clear:
         loads = sorted({int(r["configured_load_per_ap_mbps"]) for r in e5_clear})
         lcm_mean = sorted(
@@ -729,7 +739,7 @@ def build_suite5_paper_crossover(audit_rows: list[dict], paper_rows: list[dict])
             if l_fit and h_fit and cross_val is not None:
                 fit_rows.append({
                     "config_variant": "e5-poisson-1500b",
-                    "variant_label_zh": "E5 基线：1500 B 泊松（BA 24M, A-MPDU≤8）",
+                    "variant_label_zh": "当前模型参考：1500 B 泊松（BA 24M, A-MPDU≤8）",
                     "arrival_mode": "poisson",
                     "ack_rate_mbps": 24,
                     "ampdu_max_mpdus": 8,
@@ -976,10 +986,7 @@ def summarize_and_pair(rows: list[dict]) -> tuple[list[dict], list[dict]]:
                           for s, b in zip(subj_list, base_list)]
             gp_ret_pct = [100.0 * s["goodput_mbps"] / max(1e-9, b["goodput_mbps"])
                           for s, b in zip(subj_list, base_list)]
-            final_ret_ok = all(
-                s["delivered_final"] >= 0.99 * b["delivered_final"] and s["goodput_mbps"] >= 0.99 * b["goodput_mbps"]
-                for s, b in zip(subj_list, base_list)
-            )
+            final_ret_ok = all(retains_service(s, b) for s, b in zip(subj_list, base_list))
             delay_delta = [s["mean_delay_ms"] - b["mean_delay_ms"] for s, b in zip(subj_list, base_list)]
             sp_mean, sp_ci = mean_ci95(saving_pct)
             dd_mean, dd_ci = mean_ci95(delay_delta)
@@ -1073,6 +1080,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=20)
     args = parser.parse_args()
 
+
     root = args.work if args.phase == "pilot" else ROOT / "results"
     try:
         experiment = create_experiment_directory(root, args.output)
@@ -1088,18 +1096,17 @@ def main():
     else:
         seeds = FORMAL_SEEDS[:2] if args.phase == "pilot" else FORMAL_SEEDS
     scenarios = build_scenarios(args.suite)
-    jobs: list[tuple[Scenario, int, str]] = [
-        (scen, seed, pol)
-        for scen in scenarios
-        for seed in seeds
-        for pol in scen.policies
-    ]
+    groups = [[(scen, seed, pol) for pol in scen.policies] for scen in scenarios for seed in seeds]
+    jobs = [job for group in groups for job in group]
 
     command = compile_trace_runner(args.jar, args.work)
-    batches = [
-        (jobs[i:i + args.batch_size], command, args.work)
-        for i in range(0, len(jobs), args.batch_size)
-    ]
+    packed: list[list[tuple[Scenario, int, str]]] = []
+    for group in groups:
+        if packed and len(packed[-1]) + len(group) <= args.batch_size:
+            packed[-1].extend(group)
+        else:
+            packed.append(list(group))
+    batches = [(group, command, args.work) for group in packed]
 
     print(f"Running {len(jobs)} audited Java simulations across {len(batches)} JVM batches (workers={args.workers})...", flush=True)
     all_rows: list[dict] = []
@@ -1113,9 +1120,8 @@ def main():
 
     # 实验一（静态交叉漂移）数据归并与交叉点测定
     if args.suite in ("all", "01-crossover"):
-        audit_rows = [r for r in all_rows if r["suite"] == "01-crossover-audit"]
-        sec_per_rows = [r for r in all_rows if r["suite"] == "01-crossover"]
-        s1_seeds, s1_crossings = build_suite1_crossover(audit_rows, sec_per_rows)
+        s1_rows = [r for r in all_rows if r["suite"] == "01-crossover"]
+        s1_seeds, s1_crossings = build_suite1_crossover(s1_rows)
         write_csv(output / "suite1-crossover-seeds.csv", tuple(s1_seeds[0].keys()), s1_seeds)
         write_csv(output / "suite1-crossings.csv", CROSSING_COLUMNS, s1_crossings)
         print("Suite 1 static crossovers:", flush=True)
@@ -1163,6 +1169,9 @@ def main():
         "suite": args.suite,
         "phase": args.phase,
         "seeds": list(seeds),
+        "energy_endpoint": "max MAC-settled business time across policies for each scenario/seed, including idle alignment",
+        "traffic_end_us": "scenario.window_us; interference, feedback, scans and control continue through drain_limit_us",
+        "valid_saving_delivery_unit": "final delivered bits and fixed-window goodput, each at least 99% of baseline",
         "total_java_runs": len(jobs),
         "wall_seconds": round(monotonic() - t0, 2),
         "jar_sha256": sha256(args.jar.read_bytes()).hexdigest(),

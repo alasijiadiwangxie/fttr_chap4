@@ -135,7 +135,9 @@ def audit_frames(rows: list[dict], switches: list[dict], expected: tuple) -> Non
 def trace_durations(rows: list[dict], sfu: int, mode: str, end_ns: int, switches: list[dict]) -> dict:
     switch_by_time = {switch["start_ns"]: switch for switch in switches}
     totals = {"LCM": [0, 0, 0, 0], "HCM": [0, 0, 0, 0]}
-    rows = [row for row in rows if row.get("event") == "WIFI_AP_ACTIVITY_CHANGE" and row["sfu_id"] == str(sfu)]
+    rows = [row for row in rows
+            if row.get("event") == "WIFI_AP_ACTIVITY_CHANGE"
+            and row["sfu_id"] == str(sfu) and time_ns(row) <= end_ns]
     rows.append(dict(t_us=str(Decimal(end_ns).scaleb(-3)), reason="WINDOW_END"))
     previous_ns = 0
     state = "idle"

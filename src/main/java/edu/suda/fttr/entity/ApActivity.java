@@ -153,7 +153,8 @@ public final class ApActivity {
     private Transition changeState(long timeNs, State next) {
         State previous = state;
         state = next;
-        if (state == previous || (fixedObservationEndNs >= 0 && timeNs >= fixedObservationEndNs)) {
+        // 固定窗口只截取汇总账本；排空过程仍必须输出真实状态变化。
+        if (state == previous) {
             return null;
         }
         return new Transition(previous, state);

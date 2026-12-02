@@ -44,6 +44,7 @@ public final class CaSdpsPolicy {
         PAYBACK_BEYOND_WINDOW,
         INSUFFICIENT_HEADROOM,
         CHANNEL_UNCERTAIN,
+        CONSERVATIVE_LOSS,
         RESIDENCY_HOLD,
         ECONOMICAL_SWITCH;
 
@@ -192,7 +193,7 @@ public final class CaSdpsPolicy {
         Settlement robust = settlePair(keepOpt, changeCons, currentMode);
 
         BigDecimal returnPremiumUj = options.residencyEnabled()
-                ? switchPremiumUj(switching.profileFrom(candidateMode), energyModel.powerFor(currentMode).idleW())
+                ? switchPremiumUj(switching.profileFrom(candidateMode), energyModel.powerFor(candidateMode).idleW())
                 : BigDecimal.ZERO;
         double reserveUj = Math.max(0.0, returnPremiumUj.doubleValue());
         double netSavingUj = central.savingUj - reserveUj;
@@ -264,8 +265,9 @@ public final class CaSdpsPolicy {
             return afterSwitch && netSavingUj > options.energyMarginUj()
                     ? Reason.REVERSE_HYSTERESIS : Reason.KEEP_LOWER_COST;
         }
-        if ((keep.channelIncomplete || change.channelIncomplete) && !(robustSavingUj > marginUj)) {
-            return Reason.CHANNEL_UNCERTAIN;
+        if (!(robustSavingUj > marginUj)) {
+            return keep.channelIncomplete || change.channelIncomplete
+                    ? Reason.CHANNEL_UNCERTAIN : Reason.CONSERVATIVE_LOSS;
         }
         // 从 HCM 经济降档回 LCM 时，要求 LCM 保守饱和容量足以消化近期流量上沿，防止刚降档即拥塞。
         if (change.mode == ApCapabilityMode.LCM && keep.expected.demandBits > 0
@@ -373,7 +375,9 @@ public final class CaSdpsPolicy {
             }
         }
         double totalUj = fits ? windowUj + tailUj : Double.POSITIVE_INFINITY;
-        return new Cost(fits, windowSuccessBits, unservedBits, ccaWaitNs, switchNs, windowUj, tailNs, tailUj, totalUj);
+        double lcmNs = (sourceMode == ApCapabilityMode.LCM ? localWaitNs + ccaWaitNs : 0.0)
+                + (targetMode == ApCapabilityMode.LCM ? serviceWindowNs + tailNs : 0.0);
+        return new Cost(fits, windowSuccessBits, unservedBits, ccaWaitNs, switchNs, windowUj, tailNs, tailUj, totalUj, lcmNs);
     }
 
     private Settlement settlePair(Cost keep, Cost change, ApCapabilityMode sourceMode) {
@@ -387,10 +391,8 @@ public final class CaSdpsPolicy {
         double keepIdleW = energyModel.powerFor(sourceMode).idleW().doubleValue();
         double changeIdleW = energyModel.powerFor(ApModeSwitch.otherMode(sourceMode)).idleW().doubleValue();
 
-        double keepLcmNs = sourceLcm ? periodNs + keep.tailNs : 0.0;
-        double changeLcmNs = sourceLcm ? change.ccaWaitNs : Math.max(0.0, periodNs - change.switchNs) + change.tailNs;
-        double keepBaseUj = keep.totalUj + energyUj(keepLcmNs, scanDutyPowerW);
-        double changeBaseUj = change.totalUj + energyUj(changeLcmNs, scanDutyPowerW);
+        double keepBaseUj = keep.totalUj + energyUj(keep.lcmNs, scanDutyPowerW);
+        double changeBaseUj = change.totalUj + energyUj(change.lcmNs, scanDutyPowerW);
 
         // 对齐两模式排空共同结束时刻，给先排空一方补齐空闲监听（及 LCM 扫描）电费。
         double completionTailNs = Math.max(keep.tailNs, change.tailNs);
@@ -398,7 +400,7 @@ public final class CaSdpsPolicy {
         double changePadUj = energyUj(completionTailNs - change.tailNs, changeIdleW + (sourceLcm ? 0.0 : scanDutyPowerW));
         double keepCompleteUj = keepBaseUj + keepPadUj;
         double changeCompleteUj = changeBaseUj + changePadUj;
-        double savingUj = Math.min(keepBaseUj - changeBaseUj, keepCompleteUj - changeCompleteUj);
+        double savingUj = keepCompleteUj - changeCompleteUj;
         return new Settlement(keepCompleteUj, changeCompleteUj, savingUj);
     }
 
@@ -530,10 +532,10 @@ public final class CaSdpsPolicy {
 
     private static final class Cost {
         private final boolean transitionFits;
-        private final double windowSuccessBits, unservedBits, ccaWaitNs, switchNs, windowUj, tailNs, tailUj, totalUj;
+        private final double windowSuccessBits, unservedBits, ccaWaitNs, switchNs, windowUj, tailNs, tailUj, totalUj, lcmNs;
 
         private Cost(boolean transitionFits, double windowSuccessBits, double unservedBits, double ccaWaitNs,
-                     double switchNs, double windowUj, double tailNs, double tailUj, double totalUj) {
+                     double switchNs, double windowUj, double tailNs, double tailUj, double totalUj, double lcmNs) {
             this.transitionFits = transitionFits;
             this.windowSuccessBits = windowSuccessBits;
             this.unservedBits = unservedBits;
@@ -543,6 +545,7 @@ public final class CaSdpsPolicy {
             this.tailNs = tailNs;
             this.tailUj = tailUj;
             this.totalUj = totalUj;
+            this.lcmNs = lcmNs;
         }
     }
 

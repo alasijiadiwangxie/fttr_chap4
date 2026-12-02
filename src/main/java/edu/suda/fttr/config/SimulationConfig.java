@@ -37,6 +37,7 @@ public final class SimulationConfig {
     private final Map<Integer, WirelessPhy> alternateStationPhys;
     private final boolean apActivityEnabled;
     private final long apActivityWindowNs;
+    private final long apControlEndNs;
     private final ApEnergyModel apEnergyModel;
     private final ApModeSwitch.Settings apSwitching;
     private final ApModeController.Settings apControl;
@@ -67,6 +68,7 @@ public final class SimulationConfig {
                      PonLink ponDownlink, PonLink ponUplink, long wifiDelayUs, WirelessPhy wirelessPhy,
                      Map<Integer, ApCapabilityMode> apCapabilityModes, Map<Integer, WirelessPhy> stationPhys,
                      Map<Integer, WirelessPhy> alternateStationPhys, boolean apActivityEnabled, long apActivityWindowNs,
+                     long apControlEndNs,
                      ApEnergyModel apEnergyModel, ApModeSwitch.Settings apSwitching, ApModeController.Settings apControl,
                      long apObservationPeriodNs, double apObservationAlpha, ApAnalysisSettings apAnalysis,
                      ChannelObservationInput channelObservation,
@@ -91,6 +93,7 @@ public final class SimulationConfig {
         this.alternateStationPhys = Map.copyOf(alternateStationPhys);
         this.apActivityEnabled = apActivityEnabled;
         this.apActivityWindowNs = apActivityWindowNs;
+        this.apControlEndNs = apControlEndNs;
         this.apEnergyModel = apEnergyModel;
         this.apSwitching = apSwitching;
         this.apControl = apControl;
@@ -210,6 +213,10 @@ public final class SimulationConfig {
     /** 固定观察窗口从 0 开始。-1 表示使用最后一个仿真事件作为结束边界。 */
     public long apActivityWindowNs() {
         return apActivityWindowNs;
+    }
+
+    public long apControlEndNs() {
+        return apControlEndNs;
     }
 
     /** 关闭 C1 时返回 0。配置观测器不改变原有模拟时钟的刻度。 */

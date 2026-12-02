@@ -75,7 +75,8 @@ def reconstruct_intervals(rows: list[dict[str, str]], identity: dict[str, str], 
                           powers: dict[str, Decimal]) -> tuple[list[dict], dict[str, int], dict[str, Decimal]]:
     sfu_id = identity["sfu_id"]
     transitions = [row for row in rows
-                   if row.get("event") == "WIFI_AP_ACTIVITY_CHANGE" and row["sfu_id"] == sfu_id]
+                   if row.get("event") == "WIFI_AP_ACTIVITY_CHANGE"
+                   and row["sfu_id"] == sfu_id and int(row["t_ns"]) <= end_ns]
     transitions.append(dict(t_ns=str(end_ns), reason="OBSERVATION_END"))
     previous = {"reason": "OBSERVATION_START"}
     start_ns = 0

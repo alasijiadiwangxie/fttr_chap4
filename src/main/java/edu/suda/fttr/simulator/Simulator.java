@@ -137,7 +137,7 @@ public final class Simulator {
             }
         }
         if (config.apControl().hasDynamicPolicy()) {
-            context.trackApModeControl(config.apControl().periodNs(), config.apActivityWindowNs());
+            context.trackApModeControl(config.apControl().periodNs(), config.apControlEndNs());
         }
         if (config.channelObservation() != null) {
             context.trackChannelObservation(config.channelObservation(), sfus, stations, interference,

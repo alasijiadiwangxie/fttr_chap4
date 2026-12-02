@@ -146,57 +146,9 @@ final class ObservedServicePrediction {
     private Budget caBudget(long startNs, long horizon, ApCapabilityMode current, ApCapabilityMode mode,
                             List<Observation> observations, Map<AccessCategory, List<Packet>> queues,
                             FeedbackLookup feedback, double blocked, Estimate estimate, boolean channelEnabled) {
-        if (channelEnabled) {
-            return budget(startNs, horizon, 0L, current, mode, observations, queues, feedback,
-                    blocked, blocked, null, estimate);
-        }
-        // 消融关闭信道感知时，预测按零外部忙时与零误包估计空口工作量。
-        ModeHistory emptyHistory = new ModeHistory();
-        Budget total = new Budget(horizon, horizon, false);
-        Map<Integer, WirelessPhy> stations = profiles.get(mode);
-        for (Observation observation : observations) {
-            Flow flow = new Flow(observation, horizon);
-            total.flows.add(flow);
-            if (flow.demand == 0 || stations.isEmpty()) {
-                continue;
-            }
-            List<Packet> local = observation.direction() == Packet.Direction.DL
-                    ? queues.getOrDefault(observation.category(), List.of()) : List.of();
-            int offset = 0;
-            ErrorEstimate idealError = new ErrorEstimate(0.0, Confidence.NO_PHY_ERRORS);
-            while (offset < local.size()) {
-                Packet head = local.get(offset);
-                WirelessPhy phy = stations.get(head.staId());
-                int depth = queueDepth(phy, local, offset);
-                int bytes = 0;
-                int aggregateBytes = 0;
-                for (int member = 0; member < depth; member++) {
-                    Packet packet = local.get(offset + member);
-                    bytes += packet.bytes();
-                    if (depth > 1) {
-                        aggregateBytes = appendMpdu(phy, aggregateBytes, packet.bytes());
-                    }
-                }
-                addBatch(flow, depth, (double) bytes, dataNs(phy, depth, bytes, aggregateBytes), depth,
-                        idealError, emptyHistory, emptyHistory, estimate);
-                offset += depth;
-            }
-            double remaining = Math.max(0, flow.demand - local.size());
-            if (remaining > 0) {
-                double shares = stations.size();
-                for (WirelessPhy phy : stations.values()) {
-                    double count = remaining / shares;
-                    int bytes = flow.forecastBytes;
-                    int depth = fittedDepth(phy, Math.max(1, (int) Math.ceil(count)), bytes);
-                    int aggregateBytes = depth == 1 ? 0 : equalMpduBytes(phy, depth, bytes);
-                    addBatch(flow, depth, (double) depth * bytes, dataNs(phy, depth, bytes, aggregateBytes), count,
-                            idealError, emptyHistory, emptyHistory, estimate);
-                }
-            }
-            total.add(flow);
-        }
-        total.served = total.work == 0 ? 1 : Math.min(1, total.available / total.work);
-        return total;
+        // 消融仅拿掉信道输入；排队、聚合和竞争历史仍使用相同的预测器。
+        return budget(startNs, horizon, 0L, current, mode, observations, queues, feedback,
+                blocked, blocked, null, estimate, channelEnabled);
     }
 
     private double saturatedMbps(long nowNs, ApCapabilityMode current, ApCapabilityMode mode,
@@ -319,6 +271,14 @@ final class ObservedServicePrediction {
                           List<Observation> observations, Map<AccessCategory, List<Packet>> queues,
                           FeedbackLookup feedback, double busy, double primary, CcaHistory.Estimate occupancy,
                           Estimate estimate) {
+        return budget(startNs, horizon, switchNs, current, mode, observations, queues, feedback,
+                busy, primary, occupancy, estimate, true);
+    }
+
+    private Budget budget(long startNs, long horizon, long switchNs, ApCapabilityMode current, ApCapabilityMode mode,
+                          List<Observation> observations, Map<AccessCategory, List<Packet>> queues,
+                          FeedbackLookup feedback, double busy, double primary, CcaHistory.Estimate occupancy,
+                          Estimate estimate, boolean channelEnabled) {
         ModeHistory prior = histories.get(mode);
         ModeHistory measured = histories.get(current);
         // 部分扫描只给出忙时界限。对三个估计使用各自的可用空口比例。
@@ -351,13 +311,15 @@ final class ObservedServicePrediction {
                 }
                 Link link = new Link(Packet.Direction.DL, observation.category(), head.staId());
                 addBatch(flow, depth, (double) bytes, dataNs(phy, depth, bytes, aggregateBytes), depth,
-                        errorFor(startNs, feedback, phy, link, Math.max(1, bytes / depth), prior, measured, estimate),
+                        channelEnabled ? errorFor(startNs, feedback, phy, link, Math.max(1, bytes / depth), prior, measured, estimate)
+                                : new ErrorEstimate(0.0, Confidence.NO_PHY_ERRORS),
                         prior, measured, estimate);
                 offset += depth;
             }
             double remaining = Math.max(0, flow.demand - local.size());
             if (remaining > 0) {
-                addPredictedArrivals(flow, remaining, stations, startNs, feedback, prior, measured, estimate);
+                addPredictedArrivals(flow, remaining, stations, startNs, feedback, prior, measured, estimate,
+                        channelEnabled);
             }
             total.add(flow);
         }
@@ -366,7 +328,8 @@ final class ObservedServicePrediction {
     }
 
     private void addPredictedArrivals(Flow flow, double remaining, Map<Integer, WirelessPhy> stations, long startNs,
-                                      FeedbackLookup feedback, ModeHistory prior, ModeHistory measured, Estimate kind) {
+                                      FeedbackLookup feedback, ModeHistory prior, ModeHistory measured, Estimate kind,
+                                      boolean channelEnabled) {
         Packet.Direction direction = flow.observation.direction();
         AccessCategory ac = flow.observation.category();
         double shares = stations.keySet().stream().mapToDouble(sta -> flowWeight(measured, direction, ac, sta)).sum();
@@ -385,7 +348,8 @@ final class ObservedServicePrediction {
             depth = fittedDepth(phy, depth, bytes);
             int aggregateBytes = depth == 1 ? 0 : equalMpduBytes(phy, depth, bytes);
             addBatch(flow, depth, (double) depth * bytes, dataNs(phy, depth, bytes, aggregateBytes), count,
-                    errorFor(startNs, feedback, phy, link, bytes, prior, measured, kind), prior, measured, kind);
+                    channelEnabled ? errorFor(startNs, feedback, phy, link, bytes, prior, measured, kind)
+                            : new ErrorEstimate(0.0, Confidence.NO_PHY_ERRORS), prior, measured, kind);
         }
     }
 

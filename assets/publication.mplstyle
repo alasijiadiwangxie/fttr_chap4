@@ -1,0 +1,83 @@
+# General scientific-publication starting style
+# Usage: plt.style.use('publication.mplstyle')
+#
+# Re-built on 2026-12-02 to match the project reference plots (风格1 / 风格2):
+#   - closed four-side frame (all spines visible) like 风格1 / 风格2
+#   - light dotted grid across the whole plot area
+#   - near-white face, compact small fonts
+#   - color cycle from 风格2 (orange/teal) plus 风格1 monochrome accents
+# Reviewed with Matplotlib 3.11.2.
+
+# Figure properties
+figure.dpi: 100
+figure.facecolor: white
+figure.autolayout: False
+figure.constrained_layout.use: False
+figure.figsize: 3.5, 2.5
+
+# Font properties
+font.size: 8
+font.family: sans-serif
+font.sans-serif: Arial, Helvetica, DejaVu Sans
+
+# Axes properties
+axes.linewidth: 0.6
+axes.labelsize: 8
+axes.titlesize: 8
+axes.labelweight: normal
+axes.spines.top: True
+axes.spines.right: True
+axes.spines.left: True
+axes.spines.bottom: True
+axes.edgecolor: black
+axes.labelcolor: black
+axes.axisbelow: True
+axes.grid: True
+axes.grid.axis: both
+grid.color: "#D9D9D9"
+grid.linestyle: dotted
+grid.linewidth: 0.5
+axes.prop_cycle: cycler('color', ["#ED7D31", "#0A6976", "#2E2E2E", "#A6A6A6", "#6C3C9C", "#D7B42A"])
+
+# Tick properties
+xtick.major.size: 3
+xtick.minor.size: 2
+xtick.major.width: 0.6
+xtick.minor.width: 0.5
+xtick.labelsize: 7
+xtick.direction: out
+ytick.major.size: 3
+ytick.minor.size: 2
+ytick.major.width: 0.6
+ytick.minor.width: 0.5
+ytick.labelsize: 7
+ytick.direction: out
+
+# Line properties
+lines.linewidth: 1.5
+lines.markersize: 4
+lines.markeredgewidth: 0.5
+
+# Legend properties
+legend.fontsize: 7
+legend.frameon: False
+legend.loc: best
+
+# Save properties
+savefig.dpi: 300
+savefig.format: pdf
+# "tight" changes physical output dimensions; request it explicitly if wanted.
+savefig.bbox: standard
+savefig.pad_inches: 0.05
+savefig.transparent: False
+savefig.facecolor: white
+savefig.edgecolor: white
+
+# Editable TrueType text in PDF/PS. SVG text stays as text and is not embedded.
+pdf.fonttype: 42
+ps.fonttype: 42
+svg.fonttype: none
+
+# Image properties
+image.cmap: viridis
+image.aspect: auto

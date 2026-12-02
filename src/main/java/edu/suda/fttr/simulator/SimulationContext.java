@@ -421,7 +421,8 @@ public final class SimulationContext {
                     : track.mac.snapshot(nowNs, observer.waitingDownlinkPackets());
             ApModeSwitch switcher = sfu.modeSwitch();
             ApCapabilityMode currentMode = switcher.mode();
-            long activeSwitchNs = switcher.activeRemainingNs(nowNs);
+            // 同刻完成事件尚未执行时，remaining 可能为零，但硬件仍处于切换中。
+            long activeSwitchNs = switcher.isSwitching() ? Math.max(1L, switcher.activeRemainingNs(nowNs)) : 0L;
             long localWaitNs = sfu.estimatedLocalWaitNs(nowTicks);
             boolean externalBusy = sfu.isExternalBusy();
             CcaHistory.Snapshot cca = track.ccaHistory != null ? track.ccaHistory.sample(nowNs) : track.lastCca;
@@ -433,7 +434,8 @@ public final class SimulationContext {
                     occ.wideIncomplete, evidence, caChannelEnabled);
             CaSdpsPolicy.Decision decision = policy.decide(nowNs, currentMode, activeSwitchNs, localWaitNs,
                     externalBusy, obs, candidates);
-            ApModeSwitch.Outcome outcome = sfu.applyOnlineTarget(decision.targetMode,
+            ApModeSwitch.Outcome outcome = sfu.applyOnlineTarget(switcher.isSwitching()
+                            ? switcher.projectedMode() : decision.targetMode,
                     ApModeController.Policy.CA_SDPS, this);
             trace.recordCaSdpsDecision(sfuId, decision, outcome);
             observeApMediumAfterEvent(sfuId);

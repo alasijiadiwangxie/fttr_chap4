@@ -36,15 +36,55 @@ class CaSdpsPolicyTest {
         var idleCandidates = List.of(idleCandidate(ApCapabilityMode.LCM, 70.0), idleCandidate(ApCapabilityMode.HCM, 280.0));
 
         var noScanDecision = noScanPolicy.decide(5_000_000L, ApCapabilityMode.HCM, 0L, 0L, false, List.of(), idleCandidates);
-        assertEquals(171_464L, noScanDecision.paybackNs);
+        // [(8.75-7.92)*25.250 + (11.50-6.96)*40.125] / (7.92-6.96).
+        assertEquals(211_589L, noScanDecision.paybackNs);
         assertEquals(CaSdpsPolicy.Reason.ECONOMICAL_SWITCH, noScanDecision.reason);
         assertEquals(ApCapabilityMode.LCM, noScanDecision.targetMode);
 
         var withScanPolicy = new CaSdpsPolicy(PAPER_POWER, SWITCHING, settings, ApCapabilityMode.HCM, 0.12);
         var withScanDecision = withScanPolicy.decide(5_000_000L, ApCapabilityMode.HCM, 0L, 0L, false, List.of(), idleCandidates);
-        assertEquals(195_959L, withScanDecision.paybackNs);
+        assertEquals(241_816L, withScanDecision.paybackNs);
         assertEquals(CaSdpsPolicy.Reason.ECONOMICAL_SWITCH, withScanDecision.reason);
         assertEquals(ApCapabilityMode.LCM, withScanDecision.targetMode);
+    }
+
+    @Test
+    void scanEnergyIsChargedOnlyWhileLcmIsActuallyActive() {
+        var idle = List.of(idleCandidate(ApCapabilityMode.LCM, 70), idleCandidate(ApCapabilityMode.HCM, 280));
+        var noScan = new CaSdpsPolicy(PAPER_POWER, SWITCHING, controlSettings(CaOptions.DEFAULT),
+                ApCapabilityMode.LCM, 0.0).decide(5_000_000L, ApCapabilityMode.LCM, 0, 1_000_000L,
+                false, List.of(), idle);
+        var withScan = new CaSdpsPolicy(PAPER_POWER, SWITCHING, controlSettings(CaOptions.DEFAULT),
+                ApCapabilityMode.LCM, 0.12).decide(5_000_000L, ApCapabilityMode.LCM, 0, 1_000_000L,
+                false, List.of(), idle);
+        assertEquals(600.0, withScan.keepCompleteUj - noScan.keepCompleteUj, 1e-6);
+        assertEquals(120.0, withScan.changeCompleteUj - noScan.changeCompleteUj, 1e-6);
+
+        var noScanDown = new CaSdpsPolicy(PAPER_POWER, SWITCHING, controlSettings(CaOptions.DEFAULT),
+                ApCapabilityMode.HCM, 0.0).decide(5_000_000L, ApCapabilityMode.HCM, 0, 1_000_000L,
+                false, List.of(), idle);
+        var withScanDown = new CaSdpsPolicy(PAPER_POWER, SWITCHING, controlSettings(CaOptions.DEFAULT),
+                ApCapabilityMode.HCM, 0.12).decide(5_000_000L, ApCapabilityMode.HCM, 0, 1_000_000L,
+                false, List.of(), idle);
+        assertEquals(476.97, withScanDown.changeCompleteUj - noScanDown.changeCompleteUj, 1e-6);
+    }
+
+    @Test
+    void knownChannelStillRequiresPositiveConservativeSaving() {
+        var light = new ServiceWork(100_000, 10, 100_000, 100_000,
+                100_000, 100_000, 0, 0);
+        var heavy = new ServiceWork(100_000, 10, 100_000, 100_000,
+                2_000_000, 2_000_000, 0, 0);
+        var forecasts = List.of(
+                new CandidateForecast(ApCapabilityMode.LCM, false, 70, 65, light, heavy, light),
+                new CandidateForecast(ApCapabilityMode.HCM, false, 280, 260, light, light, light));
+        var policy = new CaSdpsPolicy(PAPER_POWER, SWITCHING, controlSettings(CaOptions.DEFAULT),
+                ApCapabilityMode.HCM, 0);
+        var decision = policy.decide(5_000_000L, ApCapabilityMode.HCM, 0, 0, false,
+                List.of(), forecasts);
+        assertTrue(decision.netSavingUj > 0);
+        assertTrue(decision.robustSavingUj < 0);
+        assertEquals(CaSdpsPolicy.Reason.CONSERVATIVE_LOSS, decision.reason);
     }
 
     @Test

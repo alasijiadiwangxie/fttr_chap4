@@ -48,12 +48,12 @@ class CaSdpsSimulationTest {
         for (int t = 10_000; t < 25_000; t += 200) {
             arrivals.add(t);
         }
-        // 25..45 ms: 空载 -> 退回 LCM
+        // 25..80 ms: 空载，等待保守收益界也确认降档有利。
         String arrivalCsv = arrivals.stream().map(String::valueOf).collect(Collectors.joining(","));
 
         List<String> trace = run(dir, "step.properties",
                 "wifi.ap.control.policy=ca-sdps",
-                "wifi.ap.activity.window.us=45000",
+                "wifi.ap.activity.window.us=80000",
                 "packet.arrival.us=" + arrivalCsv);
 
         List<String> switches = events(trace, "WIFI_AP_SWITCH_END").stream()

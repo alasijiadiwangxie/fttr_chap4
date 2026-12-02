@@ -91,7 +91,6 @@ PAPER_VARIANTS = (
     ("ba6-mpdu8", "periodic", 6, 8, 65_535),
     ("ba6-agg64", "periodic", 6, 64, 65_535),
 )
-PAPER_E5_AUDIT_LOADS = (15, 20, 31)
 
 
 @dataclass(frozen=True)
@@ -129,6 +128,7 @@ class Scenario:
     ampdu_max_mpdus: int = 8
     ampdu_max_bytes: int = 65_535
     config_variant: str = "ba24-mpdu8"
+    drain_guard_us: int = DRAIN_GUARD_US
 
     @property
     def associations(self) -> tuple[int, ...]:
@@ -140,7 +140,7 @@ class Scenario:
 
     @property
     def drain_limit_us(self) -> int:
-        return self.window_us + DRAIN_GUARD_US
+        return self.window_us + self.drain_guard_us
 
 
 # 实验四：方案 §6.4 五阶段时变无线干扰（次中 -> 次强 -> 主强 -> 无干扰 -> 次强）
@@ -170,40 +170,26 @@ def build_scenarios(selected_suite: str = "all") -> list[Scenario]:
     """构造四组递进实验的全部场景列表。"""
     scenarios: list[Scenario] = []
 
-    # 1. 实验一补充：次信道隐蔽接收端误包（secondary-per）下的静态交叉右移扫描
-    # 无干扰、主信道、次信道和宽带强 CCA 复用 E5 参考样本，并用少量新仿真对账。
+    # 1. 全部频段在当前模型和同一统计口径下重新运行，不混用历史基线。
     if selected_suite in ("all", "01-crossover"):
-        for check_band, check_load in (("clear", 20), ("secondary", 20)):
-            duty = 0 if check_band == "clear" else 35
-            scenarios.append(Scenario(
-                suite="01-crossover-audit",
-                name=f"audit-cross-{check_band}-{check_load:03d}",
-                per_ap_mbps=check_load,
-                stas_per_sfu=1,
-                pure_be=True,
-                traffic_key=f"e5-cross-{check_load}",
-                rf=check_band,
-                duty=duty,
-                intensity="strong",
-                power="paper",
-                policies=STATIC_POLICIES,
-                rf_stages=static_rf(check_band, duty, "strong"),
-            ))
-        for load in SEC_PER_CROSS_LOADS:
-            scenarios.append(Scenario(
-                suite="01-crossover",
-                name=f"cross-secondary-per-{load:03d}",
-                per_ap_mbps=load,
-                stas_per_sfu=1,
-                pure_be=True,
-                traffic_key=f"e5-cross-{load}",
-                rf="secondary-per",
-                duty=100,
-                intensity="hidden-mod",
-                power="paper",
-                policies=STATIC_POLICIES,
-                rf_stages=static_rf("secondary-per", 100, "hidden-mod"),
-            ))
+        for band in ("clear", "primary", "wide", "secondary", "secondary-per"):
+            duty = 0 if band == "clear" else 100 if band == "secondary-per" else 35
+            intensity = "hidden-mod" if band == "secondary-per" else "strong"
+            for load in SEC_PER_CROSS_LOADS:
+                scenarios.append(Scenario(
+                    suite="01-crossover",
+                    name=f"cross-{band}-{load:03d}",
+                    per_ap_mbps=load,
+                    stas_per_sfu=1,
+                    pure_be=True,
+                    traffic_key=f"e5-cross-{load}",
+                    rf=band,
+                    duty=duty,
+                    intensity=intensity,
+                    power="paper",
+                    policies=STATIC_POLICIES,
+                    rf_stages=static_rf(band, duty, intensity),
+                ))
 
     # 2. 实验二：不同干扰频段、占空比、强度及隐蔽次信道误包下的在线对比
     if selected_suite in ("all", "02-interference"):
@@ -417,7 +403,7 @@ def build_scenarios(selected_suite: str = "all") -> list[Scenario]:
 
     # 5. 实验五（独立套件）：对标论文 Fig. 2(a) 的固定间隔 × 多包长静态交叉与 BA/A-MPDU 敏感性复现
     if selected_suite == "05-paper-crossover":
-        for check_load in PAPER_E5_AUDIT_LOADS:
+        for check_load in SEC_PER_CROSS_LOADS:
             scenarios.append(Scenario(
                 suite="05-paper-e5-audit",
                 name=f"audit-e5-clear-{check_load:03d}",
@@ -532,17 +518,19 @@ def interference_pulses(scenario: Scenario, seed: int) -> list[tuple[int, int, i
     for sfu in range(1, scenario.sfus + 1):
         phase = Random(f"E5-cca:{seed}:{sfu}").randrange(RF_PERIOD_US)
         for stage in scenario.rf_stages:
+            # 只停止新业务；最后一个干扰阶段延续到有限排空保护时刻。
+            stage_end = scenario.drain_limit_us if stage.end_us == scenario.window_us else stage.end_us
             bands = BANDS[stage.band]
             if not bands or stage.duty <= 0:
                 continue
             ap_dbm, sta_dbm = RF_LEVELS[stage.intensity]
             if stage.duty >= 100:
                 for sub in bands:
-                    pulses.append((sfu, sub, stage.start_us, stage.end_us, ap_dbm, sta_dbm))
+                    pulses.append((sfu, sub, stage.start_us, stage_end, ap_dbm, sta_dbm))
                 continue
             width = RF_PERIOD_US * stage.duty // 100
-            for p_start in range(stage.start_us + phase - RF_PERIOD_US, stage.end_us, RF_PERIOD_US):
-                start, stop = max(stage.start_us, p_start), min(stage.end_us, p_start + width)
+            for p_start in range(stage.start_us + phase - RF_PERIOD_US, stage_end, RF_PERIOD_US):
+                start, stop = max(stage.start_us, p_start), min(stage_end, p_start + width)
                 if start < stop:
                     for sub in bands:
                         pulses.append((sfu, sub, start, stop, ap_dbm, sta_dbm))
@@ -595,6 +583,7 @@ def build_properties(scenario: Scenario, seed: int, policy: str,
         # 状态统计、能耗与模式切换硬件开销
         "wifi.ap.activity.enabled": "true",
         "wifi.ap.activity.window.us": str(scenario.window_us),
+        "wifi.ap.control.end.us": str(scenario.drain_limit_us),
         "wifi.ap.energy.enabled": "true",
         "wifi.ap.observation.enabled": "true",
         "wifi.ap.qos.enabled": "true",
@@ -645,7 +634,7 @@ def build_properties(scenario: Scenario, seed: int, policy: str,
         settings[f"wifi.ap.energy.{mode_key}.rx.w"] = rx_w
 
     # 无线信道真值、干扰时间线与 STA 子信道反馈报告
-    ticks = range(5_000, scenario.window_us, 5_000)
+    ticks = range(5_000, scenario.drain_limit_us, 5_000)
     settings.update({
         "wifi.channel.observation.enabled": "true",
         "wifi.channel.passive.enabled": "true",

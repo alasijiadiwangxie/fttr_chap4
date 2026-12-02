@@ -119,6 +119,7 @@ public final class ConfigLoader {
     private static final String HCM_TO_LCM = AP_SWITCH + "hcm-to-lcm.";
     private static final String AP_CONTROL_POLICY = "wifi.ap.control.policy";
     private static final String AP_CONTROL_PERIOD_US = "wifi.ap.control.period.us";
+    private static final String AP_CONTROL_END_US = "wifi.ap.control.end.us";
     private static final String AP_CONTROL_ALPHA = "wifi.ap.control.ewma.alpha";
     private static final String AP_CONTROL_THRESHOLD = "wifi.ap.control.threshold.mbps";
     private static final String AP_HYSTERESIS_LOWER = "wifi.ap.control.hysteresis.lower.mbps";
@@ -148,7 +149,7 @@ public final class ConfigLoader {
             INTERFERENCE_ENABLED, INTERFERENCE_TIMELINE, EXTERNAL_CCA_THRESHOLD,
             LCM_POWER + "idle.w", LCM_POWER + "tx.w", LCM_POWER + "rx.w",
             HCM_POWER + "idle.w", HCM_POWER + "tx.w", HCM_POWER + "rx.w",
-            AP_CONTROL_POLICY, AP_CONTROL_PERIOD_US, AP_CONTROL_ALPHA, AP_CONTROL_THRESHOLD,
+            AP_CONTROL_POLICY, AP_CONTROL_PERIOD_US, AP_CONTROL_END_US, AP_CONTROL_ALPHA, AP_CONTROL_THRESHOLD,
             AP_HYSTERESIS_LOWER, AP_HYSTERESIS_UPPER,
             AP_CONTROL_MARGIN, AP_CONTROL_MIN_RESIDENCY_US, AP_CONTROL_REVERSE_MARGIN,
             AP_CA_CHANNEL, AP_CA_CAPACITY, AP_CA_RESIDENCY,
@@ -260,9 +261,14 @@ public final class ConfigLoader {
         boolean apActivityEnabled = readApActivityEnabled(properties);
         long apActivityWindowNs = properties.containsKey(AP_ACTIVITY_WINDOW_US)
                 ? readDurationNs(properties, AP_ACTIVITY_WINDOW_US, "0", true) : -1;
+        long apControlEndNs = properties.containsKey(AP_CONTROL_END_US)
+                ? readDurationNs(properties, AP_CONTROL_END_US, "0", true) : apActivityWindowNs;
+        if (apControlEndNs > 0 && apActivityWindowNs > 0 && apControlEndNs < apActivityWindowNs) {
+            throw new IllegalArgumentException(AP_CONTROL_END_US + " must cover the AP activity window");
+        }
         // 控制器复用 C1 的下行入口账本，决策周期独立于 C1 的统计采样周期。
         long apObservationPeriodNs = readApObservationPeriod(properties, apControl);
-        double apObservationAlpha = readApObservationAlpha(properties);
+        double apObservationAlpha = readApObservationAlpha(properties, apControl);
         ChannelTruth channelTruth = readChannelTruth(properties, staSfuIds);
         ChannelObservationInput channelObservation = readChannelObservation(properties, sfuCount, staSfuIds, channelTruth);
         ApEnergyModel apEnergyModel = readApEnergyModel(properties, apActivityEnabled);
@@ -307,7 +313,7 @@ public final class ConfigLoader {
                 stationPhys, alternateStationPhys, frameExchange,
                 apActivityEnabled || apObservationPeriodNs > 0 || channelObservation != null);
         return new SimulationConfig(inputEvents, sfuCount, staSfuIds, fiberUs, ponDownlink, ponUplink, wifiUs, wirelessPhy,
-                apCapabilityModes, stationPhys, alternateStationPhys, apActivityEnabled, apActivityWindowNs,
+                apCapabilityModes, stationPhys, alternateStationPhys, apActivityEnabled, apActivityWindowNs, apControlEndNs,
                 apEnergyModel, apSwitching, apControl, apObservationPeriodNs, apObservationAlpha, apAnalysis,
                 channelObservation,
                 frameExchange, edcaParameters, accessMode, retryPolicy, ampduConfig, downlinkDecoder, externalInterference,
@@ -851,11 +857,12 @@ public final class ConfigLoader {
         return enabled.equals("true") || control.hasDynamicPolicy() ? periodNs : 0;
     }
 
-    private static double readApObservationAlpha(Properties properties) {
+    private static double readApObservationAlpha(Properties properties, ApModeController.Settings control) {
         String error = AP_OBSERVATION_EWMA_ALPHA + " must be in (0, 1]";
         double alpha;
         try {
-            String defaultAlpha = Double.toString(ApTrafficObserver.DEFAULT_EWMA_ALPHA);
+            String defaultAlpha = Double.toString(control.hasCaSdps()
+                    ? control.alpha() : ApTrafficObserver.DEFAULT_EWMA_ALPHA);
             alpha = Double.parseDouble(properties.getProperty(AP_OBSERVATION_EWMA_ALPHA, defaultAlpha).strip());
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException(error, e);
@@ -895,8 +902,11 @@ public final class ConfigLoader {
             throw new IllegalArgumentException(AP_PREDICTION_MODEL + " must be legacy or revised");
         }
         String defaultWindowUs = control.hasCaSdps() ? Long.toString(control.periodNs() / 1_000) : "1000";
-        return new ApAnalysisSettings(predict, model.equals("revised"),
-                readDurationNs(properties, AP_PREDICTION_WINDOW_US, defaultWindowUs, true),
+        long predictionWindowNs = readDurationNs(properties, AP_PREDICTION_WINDOW_US, defaultWindowUs, true);
+        if (control.hasCaSdps() && predictionWindowNs != control.periodNs()) {
+            throw new IllegalArgumentException("ca-sdps requires prediction window equal to control period");
+        }
+        return new ApAnalysisSettings(predict, model.equals("revised"), predictionWindowNs,
                 readAnalysisFraction(properties, AP_PREDICTION_ALPHA, 0.25), requirements);
     }
 

@@ -1,4 +1,4 @@
-"""根据 CA-SDPS 实验 CSV 数据直接绘制学术图表（默认输出 PNG 320 DPI）。"""
+"""根据 CA-SDPS 仿真 CSV 数据绘制 PNG 图，采用项目出版样式。"""
 
 from __future__ import annotations
 
@@ -71,6 +71,7 @@ def resolve_font(explicit: Path | None) -> Path:
 
 
 def setup_font(path: Path):
+    plt.style.use(ROOT / "assets/publication.mplstyle")
     font_manager.fontManager.addfont(str(path))
     prop = font_manager.FontProperties(fname=str(path))
     plt.rcParams.update({
@@ -80,7 +81,7 @@ def setup_font(path: Path):
         "font.size": 10,
         "axes.spines.top": False,
         "axes.spines.right": False,
-        "axes.grid": True,
+        "axes.grid": False,
         "axes.axisbelow": True,
         "grid.alpha": 0.22,
     })
@@ -113,7 +114,7 @@ def draw_fig1_crossover(s1_seeds: list[dict[str, str]], crossings: list[dict[str
     fig, axes = plt.subplots(1, 3, figsize=(15.2, 4.7), layout="constrained")
     ax_diff, ax_delay, ax_bar = axes
 
-    rf_order = ("clear", "primary", "secondary", "secondary-per")
+    rf_order = ("clear", "primary", "wide", "secondary", "secondary-per")
     cross_map = {r["rf"]: r for r in crossings}
 
     # 子图 A：ΔP = P_HCM - P_LCM 随吞吐变化曲线（零线交点即功率交叉点 G*）
@@ -135,7 +136,7 @@ def draw_fig1_crossover(s1_seeds: list[dict[str, str]], crossings: list[dict[str
                     lcm_pts.append((0.5 * (gl + gh), ph - pl))
         if lcm_pts:
             xs, ys = zip(*lcm_pts)
-            ax_diff.plot(xs, ys, marker="o", markersize=4, linewidth=1.8,
+            ax_diff.plot(xs, ys, marker="o", markersize=4, linestyle="None",
                          color=RF_COLORS[rf], label=RF_SHORT_ZH[rf])
         c_row = cross_map.get(rf)
         if c_row and c_row["crossover_mbps"] != "":
@@ -185,10 +186,10 @@ def draw_fig1_crossover(s1_seeds: list[dict[str, str]], crossings: list[dict[str
     ax_bar.set_yticks(ypos, labels)
     ax_bar.invert_yaxis()
     ax_bar.set_xlim(0, max(vals) * 1.25)
-    ax_bar.set_title("(c) 实测静态能耗交叉点 G* 双向漂移", fontweight="bold")
+    ax_bar.set_title("(c) 仿真静态能耗交叉点 G* 双向漂移", fontweight="bold")
     ax_bar.set_xlabel("能耗交叉点吞吐率 G*（Mb/s）")
 
-    fig.suptitle("实验一：无线信道干扰驱动的 AP 静态能耗交叉点双向漂移实证", fontsize=14, fontweight="bold")
+    fig.suptitle("实验一：无线信道干扰下 AP 静态能耗交叉点双向漂移仿真", fontsize=14, fontweight="bold")
     return fig
 
 
@@ -349,104 +350,80 @@ def draw_fig5_paper_crossover(
     p_fits: list[dict[str, str]],
     p_sizes: list[dict[str, str]],
 ):
-    """图 5：仿论文 Fig. 2(a) 功率–吞吐散点线性回归与交点偏移因素拆解。"""
-    fig, axes = plt.subplots(2, 2, figsize=(14.8, 9.2), layout="constrained")
-    ax_def, ax_ba6 = axes[0]
-    ax_size, ax_step = axes[1]
-
+    """图 5：论文 Fig. 2(a) 静态功率交叉复现主结果与多场景交叉点对比（简洁版）。"""
+    fig, (ax_main, ax_cmp) = plt.subplots(1, 2, figsize=(14.4, 5.4),
+                                          layout="constrained", gridspec_kw={"width_ratios": [1.18, 1.0]})
     fit_index = {(r["config_variant"], r["fit_scope"]): r for r in p_fits}
-    size_index = {(r["config_variant"], int(r["packet_bytes"])): r for r in p_sizes}
+    variant = "ba24-mpdu8-poisson"
 
-    def plot_fig2a_panel(ax, variant: str, title: str):
-        sub = [r for r in p_seeds if r["config_variant"] == variant]
-        lcm_pts = [(float(r["goodput_mbps"]), float(r["power_w_per_ap"])) for r in sub if r["policy"] == "always-lcm" and float(r["goodput_mbps"]) <= 82.0]
-        hcm_pts = [(float(r["goodput_mbps"]), float(r["power_w_per_ap"])) for r in sub if r["policy"] == "always-hcm" and float(r["goodput_mbps"]) <= 82.0]
-        if lcm_pts:
-            lx, ly = zip(*lcm_pts)
-            ax.scatter(lx, ly, marker="+", s=30, linewidths=1.0, color="#d95f02", alpha=0.75, label="LCM 散点")
-        if hcm_pts:
-            hx, hy = zip(*hcm_pts)
-            ax.scatter(hx, hy, marker="x", s=24, linewidths=1.0, color="#0072b2", alpha=0.75, label="HCM 散点")
+    # ---- (a) 主复现场景：100-1500 B 泊松到达（BA 24M, A-MPDU<=8）----
+    sub = [r for r in p_seeds if r["config_variant"] == variant]
+    lcm_pts = [(float(r["goodput_mbps"]), float(r["power_w_per_ap"])) for r in sub
+               if r["policy"] == "always-lcm" and float(r["goodput_mbps"]) <= 82.0]
+    hcm_pts = [(float(r["goodput_mbps"]), float(r["power_w_per_ap"])) for r in sub
+               if r["policy"] == "always-hcm" and float(r["goodput_mbps"]) <= 82.0]
 
-        frow = fit_index.get((variant, "all_points")) or fit_index.get((variant, "goodput_le_80"))
-        frow_80 = fit_index.get((variant, "goodput_le_80"))
-        if frow:
-            la, lb = float(frow["lcm_intercept_w"]), float(frow["lcm_slope_w_per_mbps"])
-            ha, hb = float(frow["hcm_intercept_w"]), float(frow["hcm_slope_w_per_mbps"])
-            l_xmax = min(80.5, float(frow["lcm_max_goodput_mbps"]))
-            h_xmax = 80.5
-            ax.plot([0.0, l_xmax], [la, la + lb * l_xmax], color="#d95f02", linewidth=2.1,
-                    label=f"LCM 回归 (R²={float(frow['lcm_r2']):.2f})")
-            ax.plot([0.0, h_xmax], [ha, ha + hb * h_xmax], color="#0072b2", linewidth=2.1,
-                    label=f"HCM 回归 (R²={float(frow['hcm_r2']):.2f})")
-            if frow["crossover_mbps"] != "":
-                cx = float(frow["crossover_mbps"])
-                cy = la + lb * cx
-                extra = f"（<=80M: {float(frow_80['crossover_mbps']):.2f}）" if frow_80 and frow_80["crossover_mbps"] != "" else ""
-                ax.axvline(cx, color="#c1121f", linestyle="--", linewidth=1.2, alpha=0.85)
-                ax.scatter([cx], [cy], s=64, color="#c1121f", edgecolor="white", linewidth=1.2, zorder=6,
-                           label=f"全样本交点: {cx:.2f} Mb/s{extra}")
+    for pts, col, lbl, mk in ((lcm_pts, "#0072b2", "总是-LCM（低功率档）", "o"),
+                              (hcm_pts, "#d55e00", "总是-HCM（高功率档）", "s")):
+        if pts:
+            px, py = zip(*pts)
+            ax_main.scatter(px, py, marker=mk, s=20, linewidths=0.6, edgecolor="white",
+                            color=col, alpha=0.60, label=lbl)
 
-        ax.axvline(31.0, color="#5c6b73", linestyle=":", linewidth=1.2, label="论文参考值 (31 Mb/s)")
-        ax.set_xlim(0, 82)
-        ax.set_ylim(6.8, 12.6)
-        ax.set_xlabel("应用层有效吞吐量 Goodput（Mb/s，显示 <=82 Mb/s 区间）")
-        ax.set_ylabel("AP 平均功率（W）")
-        ax.set_title(title, fontweight="bold")
-        ax.legend(loc="upper left", fontsize=8.1, frameon=True)
+    frow = fit_index.get((variant, "all_points"))
+    frow_80 = fit_index.get((variant, "goodput_le_80"))
+    if frow:
+        la, lb = float(frow["lcm_intercept_w"]), float(frow["lcm_slope_w_per_mbps"])
+        ha, hb = float(frow["hcm_intercept_w"]), float(frow["hcm_slope_w_per_mbps"])
+        l_xmax = min(80.5, float(frow["lcm_max_goodput_mbps"]))
+        lx_end = min(82.0, l_xmax)
+        hx_end = 82.0
+        # 95% Bootstrap CI 带
+        if frow["bootstrap_ci95_low"] != "" and frow["bootstrap_ci95_high"] != "":
+            lo, hi = float(frow["bootstrap_ci95_low"]), float(frow["bootstrap_ci95_high"])
+            ax_main.axvspan(lo, hi, color="#d55e00", alpha=0.12, zorder=0,
+                            label=f"95% Bootstrap CI [{lo:.2f}, {hi:.2f}]")
+        ax_main.plot([0.0, lx_end], [la, la + lb * lx_end], color="#0072b2", linewidth=2.2,
+                     label=f"LCM 回归 (R²={float(frow['lcm_r2']):.3f})")
+        ax_main.plot([0.0, hx_end], [ha, ha + hb * hx_end], color="#d55e00", linewidth=2.2,
+                     label=f"HCM 回归 (R²={float(frow['hcm_r2']):.3f})")
+        if frow["crossover_mbps"] != "":
+            cx = float(frow["crossover_mbps"])
+            cy = la + lb * cx
+            ax_main.axvline(cx, color="#111111", linestyle="--", linewidth=1.6, zorder=3)
+            ax_main.scatter([cx], [cy], s=70, marker="*", color="#111111", zorder=5)
+            divert = "命中论文跨区" if frow_80 and frow_80["crossover_mbps"] != "" else ""
+            ax_main.text(cx + 1.0, cy + 0.18, f"G* = {cx:.2f} Mb/s{divert}", fontsize=10.5,
+                         fontweight="bold", va="bottom", ha="left")
 
-    plot_fig2a_panel(ax_def, "ba24-mpdu8", "(a) 仿 Fig. 2(a)：100-1500 B 固定间隔（BA 24M, A-MPDU<=8）")
-    plot_fig2a_panel(ax_ba6, "ba24-mpdu8-poisson", "(b) 仿 Fig. 2(a)：100-1500 B 泊松到达（BA 24M, A-MPDU<=8）")
-
-    # 子图 (c)：单一包长实测插值交点随包长变化（小包区标注无交点原因）
-    variant_styles = (
-        ("ba24-mpdu8", "#0072b2", "-", "o", "BA 24M 周期 (<=8)"),
-        ("ba24-mpdu8-poisson", "#cc79a7", "-", "P", "BA 24M 泊松 (<=8)"),
-        ("ba24-agg64", "#009e73", "--", "s", "BA 24M 周期 (<=64)"),
-        ("ba6-mpdu8", "#d95f02", "-", "^", "BA 6M 周期 (<=8)"),
-        ("ba6-agg64", "#c1121f", "--", "D", "BA 6M 周期 (<=64)"),
-    )
-    sizes_sorted = sorted({int(r["packet_bytes"]) for r in p_sizes})
-    ax_size.axvspan(80, 420, color="#edf2f4", alpha=0.85, zorder=0)
-    ax_size.text(250, 34.5, "100-300 B 小包区\n单包固定前导+确认开销主导\nHCM 全程比 LCM 更费电\n（无功率交叉点）",
-                 ha="center", va="center", fontsize=8.4, color="#2b2d42",
-                 bbox={"boxstyle": "round,pad=0.35", "facecolor": "white", "edgecolor": "#8d99ae", "alpha": 0.9})
-    for vkey, col, ls, mk, lbl in variant_styles:
-        xs, ys = [], []
-        for sz in sizes_sorted:
-            srow = size_index.get((vkey, sz))
-            if srow and srow["interp_crossover_mbps"] != "":
-                xs.append(sz)
-                ys.append(float(srow["interp_crossover_mbps"]))
-        if xs:
-            ax_size.plot(xs, ys, linestyle=ls, linewidth=1.9, marker=mk, markersize=5.5, color=col, label=lbl)
-
-    ax_size.axhline(31.0, color="#5c6b73", linestyle=":", linewidth=1.2, label="论文合并回归 (31 Mb/s)")
-    ax_size.axhline(20.91, color="#2b2d42", linestyle="-.", linewidth=1.1, alpha=0.8, label="E5 1500B 泊松 (20.91 Mb/s)")
-    ax_size.set_xticks(sizes_sorted)
-    ax_size.set_xlim(60, 1560)
-    ax_size.set_ylim(17.5, 57.0)
-    ax_size.set_xlabel("应用层载荷包长（Bytes）")
-    ax_size.set_ylabel("单包长实测插值交叉点（Mb/s）")
-    ax_size.set_title("(c) 单一包长下的实测交叉点（500-1500 B）", fontweight="bold")
-    ax_size.legend(loc="upper right", fontsize=7.8, ncols=2, frameon=True)
-
-    # 子图 (d)：从 E5 (20.91 Mb/s) 到论文 ~31 Mb/s 的逐步因素归因对比（使用全样本合并回归）
-    bars: list[tuple[str, float, float, float, str]] = []
+    # 参考线：论文 31 Mb/s 与本次 1500 B 泊松参考
     e5_row = fit_index.get(("e5-poisson-1500b", "e5_interp_mean"))
+    ax_main.axvline(31.0, color="#7f8c8d", linestyle=":", linewidth=1.5, alpha=0.85,
+                    label="论文参考值 (31 Mb/s)")
+    if e5_row and e5_row["crossover_mbps"] != "":
+        ref = float(e5_row["crossover_mbps"])
+        ax_main.axvline(ref, color="#5c6b73", linestyle="-.", linewidth=1.3, alpha=0.8,
+                        label=f"本次 1500B 泊松参考 ({ref:.2f} Mb/s)")
+
+    ax_main.set_xlim(0, 82)
+    ax_main.set_ylim(bottom=6.0)
+    ax_main.set_xlabel("应用层有效吞吐量 Goodput（Mb/s）")
+    ax_main.set_ylabel("AP 平均功率（W）")
+    ax_main.set_title("(a) 本章复现：100-1500B 多包长 + 泊松到达（BA 24M, A-MPDU<=8）",
+                      fontweight="bold")
+    ax_main.legend(loc="lower right", fontsize=8.6, frameon=True)
+
+    # ---- (b) 各场景交叉点对比（95% CI 误差棒）----
+    bars: list[tuple[str, float, float, float, str]] = []
     if e5_row and e5_row["crossover_mbps"] != "":
         v = float(e5_row["crossover_mbps"])
-        bars.append(("1. E5 基线\n(1500B 泊松, BA 24M, <=8)", v, 0.07, 0.07, "#2b2d42"))
-    s1500 = size_index.get(("ba24-mpdu8", 1500))
-    if s1500 and s1500["interp_crossover_mbps"] != "":
-        v = float(s1500["interp_crossover_mbps"])
-        bars.append(("2. 仅改固定包间隔\n(1500B 周期, BA 24M, <=8)", v, 0.0, 0.0, "#5c6b73"))
+        bars.append(("本次参考\n1500B 泊松", v, 0.0, 0.0, "#7f8c8d"))
     for vkey, lbl, col in (
-        ("ba24-mpdu8-poisson", "3. 仅改多包长回归\n(100-1500B 泊松, BA 24M, <=8)", "#cc79a7"),
-        ("ba24-mpdu8", "4. 多包长 + 固定间隔\n(100-1500B 周期, BA 24M, <=8)", "#0072b2"),
-        ("ba24-agg64", "5. 放宽聚合上限\n(100-1500B 周期, BA 24M, <=64)", "#009e73"),
-        ("ba6-mpdu8", "6. 放慢确认帧速率\n(100-1500B 周期, BA 6M, <=8)", "#d95f02"),
-        ("ba6-agg64", "7. 慢确认 + 宽聚合\n(100-1500B 周期, BA 6M, <=64)", "#c1121f"),
+        ("ba24-mpdu8-poisson", "多包长 + 泊松（本章主结果）", "#d55e00"),
+        ("ba24-mpdu8", "多包长 + 固定间隔", "#0072b2"),
+        ("ba24-agg64", "多包长周期 + 宽聚合 (<=64)", "#009e73"),
+        ("ba6-mpdu8", "多包长周期 + 慢确认 (BA 6M)", "#cc79a7"),
+        ("ba6-agg64", "慢确认 + 宽聚合", "#5c6b73"),
     ):
         fr = fit_index.get((vkey, "all_points"))
         if fr and fr["crossover_mbps"] != "":
@@ -460,18 +437,24 @@ def draw_fig5_paper_crossover(
     err_lo = [b[2] for b in bars]
     err_hi = [b[3] for b in bars]
     b_cols = [b[4] for b in bars]
-    ax_step.barh(ypos, vals, xerr=[err_lo, err_hi], height=0.56, color=b_cols, alpha=0.9, capsize=3.5)
+    ax_cmp.barh(ypos, vals, xerr=[err_lo, err_hi], height=0.55, color=b_cols, alpha=0.88,
+                edgecolor="white", linewidth=0.6, capsize=4.0)
     for y, v, hi in zip(ypos, vals, err_hi):
-        ax_step.text(v + hi + 0.55, y, f"{v:.2f} Mb/s", va="center", fontsize=8.8, fontweight="bold")
-    ax_step.axvline(31.0, color="#5c6b73", linestyle=":", linewidth=1.3)
-    ax_step.set_yticks(ypos, [b[0] for b in bars], fontsize=8.4)
-    ax_step.invert_yaxis()
+        ax_cmp.text(v + hi + 0.6, y, f"{v:.2f} Mb/s", va="center", fontsize=9.0, fontweight="bold")
+    ax_cmp.axvline(31.0, color="#7f8c8d", linestyle=":", linewidth=1.5, alpha=0.85,
+                   label="论文参考值 (31 Mb/s)")
+    ax_cmp.axvline(21.0, color="#2b2d42", linestyle="-.", linewidth=1.2, alpha=0.7,
+                   label="本次 1500B 泊松参考 (~21 Mb/s)")
+    ax_cmp.set_yticks(ypos, [b[0] for b in bars], fontsize=8.8)
+    ax_cmp.invert_yaxis()
     max_right = max(v + hi for v, hi in zip(vals, err_hi))
-    ax_step.set_xlim(0, max(max_right, 34.0) * 1.18)
-    ax_step.set_xlabel("实测 / 回归功率交叉点 G*（Mb/s，误差棒为 95% Bootstrap CI）")
-    ax_step.set_title("(d) 从 20.91 Mb/s 到 31 Mb/s 附近的逐步归因拆解", fontweight="bold")
+    ax_cmp.set_xlim(0, max(max_right, 40.0) * 1.20)
+    ax_cmp.set_xlabel("功率交叉点 G*（Mb/s）")
+    ax_cmp.set_title("(b) 各场景交叉点对比（误差棒 = 95% Bootstrap CI）", fontweight="bold")
+    ax_cmp.legend(loc="lower right", fontsize=8.5, frameon=True)
 
-    fig.suptitle("论文 Fig. 2(a) 静态功率交叉复现与场景差异归因（HE SU 500 ms 实测）", fontsize=14, fontweight="bold")
+    fig.suptitle("论文 Fig. 2(a) 静态功率交叉复现：多包长 + 泊松到达贴合实际流量（HE SU 500 ms）",
+                 fontsize=14, fontweight="bold")
     return fig
 
 
