@@ -16,10 +16,10 @@ from matplotlib.ticker import FuncFormatter, LogLocator, MaxNLocator, NullFormat
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results" / "edca-focus"
 ACCESS_CATEGORIES = {
-    "VO": ("#0072B2", "o"),
-    "VI": ("#D55E00", "s"),
-    "BE": ("#00876C", "^"),
-    "BK": ("#7A5195", "D"),
+    "VO": ("#0A6976", "o"),
+    "VI": ("#D46310", "s"),
+    "BE": ("#303030", "^"),
+    "BK": ("#75349B", "D"),
 }
 LOAD_LABEL = "Total offered load (Mb/s)"
 
@@ -43,10 +43,6 @@ def series(axis, x: list[float], values: list[float], deviations: list[float], l
 def style_axis(axis, xlabel: str, ylabel: str) -> None:
     axis.set_xlabel(xlabel)
     axis.set_ylabel(ylabel)
-    axis.spines[["top", "right"]].set_visible(False)
-    axis.set_axisbelow(True)
-    axis.grid(axis="y", color="#DCE3EB", linewidth=0.8)
-    axis.tick_params(length=4)
 
 
 def save(figure, output: Path, name: str, title: str, subtitle: str) -> None:
@@ -144,19 +140,7 @@ def main() -> None:
     load = [row for row in rows if row["experiment"] == "load"]
     bandwidth = [row for row in rows if row["experiment"] == "bandwidth"]
     args.output.mkdir(parents=True, exist_ok=True)
-    plt.rcParams.update({
-        "font.family": "DejaVu Sans",
-        "font.size": 11,
-        "axes.labelsize": 11,
-        "axes.labelcolor": "#243246",
-        "axes.edgecolor": "#647386",
-        "xtick.color": "#35455B",
-        "ytick.color": "#35455B",
-        "text.color": "#172538",
-        "legend.fontsize": 10,
-        "legend.edgecolor": "#DCE3EB",
-        "legend.framealpha": 0.96,
-    })
+    plt.style.use(ROOT / "assets/publication.mplstyle")
     load_figure(load, args.output, "01-access-delay-vs-load.png", "avg_access_delay_us",
                 "01   Channel access delay by traffic class", "160 MHz, TXOP off · Mean ± sample SD over fixed seeds",
                 "Mean access delay (μs)", logarithmic=True)

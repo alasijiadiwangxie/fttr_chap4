@@ -15,10 +15,11 @@ matplotlib.use("Agg")
 from matplotlib import font_manager, ft2font, pyplot as plt
 from matplotlib.text import Text
 
+from pon_experiment_io import ROOT
 from verify_c_phase import LOADS, MODES, PROFILES, RESULT
 
 
-COLORS = {"LCM": "#006e9a", "HCM": "#c3460b"}
+COLORS = {"LCM": "#0A6976", "HCM": "#D46310"}
 MODE_ZH = {"LCM": "LCM（低能力）", "HCM": "HCM（高能力）"}
 PROFILE_ZH = {"clear": "无干扰", "primary": "主信道干扰", "secondary": "次信道干扰", "wide": "宽带干扰"}
 LOAD_ZH = {"low": "低负载", "mid": "中负载", "high": "高负载"}
@@ -37,6 +38,7 @@ def resolve_font(explicit: Path | None) -> Path:
 
 
 def setup_font(path: Path):
+    plt.style.use(ROOT / "assets/publication.mplstyle")
     font_manager.fontManager.addfont(path)
     chinese = font_manager.FontProperties(fname=str(path))
     plt.rcParams.update({
@@ -44,13 +46,6 @@ def setup_font(path: Path):
         "axes.unicode_minus": False,
         "svg.fonttype": "path",
         "svg.hashsalt": "fttr-c-phase",
-        "savefig.facecolor": "white",
-        "font.size": 10,
-        "axes.spines.top": False,
-        "axes.spines.right": False,
-        "axes.grid": True,
-        "axes.axisbelow": True,
-        "grid.alpha": .2,
     })
     return chinese, ft2font.FT2Font(path)
 

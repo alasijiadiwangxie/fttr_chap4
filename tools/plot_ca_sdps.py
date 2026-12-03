@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import re
 from collections import defaultdict
 from pathlib import Path
 from statistics import mean
@@ -14,28 +15,33 @@ matplotlib.use("Agg")
 from matplotlib import font_manager, ft2font, pyplot as plt
 from matplotlib.text import Text
 
+from ca_sdps_design import FROZEN_FIXED_MBPS, FROZEN_HYST_LOWER_MBPS, FROZEN_HYST_UPPER_MBPS
 from pon_experiment_io import ROOT
 
 DATA_DIR = ROOT / "results/ca-sdps"
+STYLE_PATH = ROOT / "assets/publication.mplstyle"
 
 # 配色与中文图例映射
+_STYLE_COLORS = matplotlib.rc_params_from_file(
+    STYLE_PATH, use_default_template=False
+)["axes.prop_cycle"].by_key()["color"]
 POLICY_COLORS = {
-    "always-lcm": "#5c6b73",
-    "always-hcm": "#8d99ae",
-    "fixed-threshold": "#d95f02",
-    "hysteresis": "#e6ab02",
-    "ca-sdps": "#0072b2",
+    "always-lcm": _STYLE_COLORS[3],
+    "always-hcm": _STYLE_COLORS[4],
+    "fixed-threshold": _STYLE_COLORS[1],
+    "hysteresis": _STYLE_COLORS[2],
+    "ca-sdps": _STYLE_COLORS[0],
     "ca-no-channel": "#cc79a7",
     "ca-no-capacity": "#d55e00",
     "ca-no-residency": "#009e73",
 }
 
 POLICY_ZH = {
-    "always-lcm": "Always-LCM",
-    "always-hcm": "Always-HCM",
-    "fixed-threshold": "固定单门限 (31M)",
-    "hysteresis": "双门限滞回 (21/33M)",
-    "ca-sdps": "CA-SDPS（本文）",
+    "always-lcm": "Always LCM",
+    "always-hcm": "Always HCM",
+    "fixed-threshold": f"固定阈值 ({FROZEN_FIXED_MBPS} Mb/s)",
+    "hysteresis": f"双阈值 ({FROZEN_HYST_LOWER_MBPS}/{FROZEN_HYST_UPPER_MBPS} Mb/s)",
+    "ca-sdps": "CA-SDPS",
     "ca-no-channel": "去掉信道感知 (-Channel)",
     "ca-no-capacity": "去掉容量兜底 (-Capacity)",
     "ca-no-residency": "去掉回本驻留 (-Residency)",
@@ -43,10 +49,10 @@ POLICY_ZH = {
 
 RF_COLORS = {
     "clear": "#2b2d42",
-    "primary": "#e76f51",
+    "primary": "#D46310",
     "wide": "#8d99ae",
-    "secondary": "#0072b2",
-    "secondary-per": "#c1121f",
+    "secondary": "#0A6976",
+    "secondary-per": "#75349B",
 }
 
 RF_SHORT_ZH = {
@@ -61,7 +67,11 @@ RF_SHORT_ZH = {
 def resolve_font(explicit: Path | None) -> Path:
     candidates = (
         explicit,
+        Path("C:/Windows/Fonts/STZHONGS.TTF"),
+        Path("C:/Windows/Fonts/simsun.ttc"),
         Path("C:/Windows/Fonts/msyh.ttc"),
+        Path("/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc"),
+        Path("/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc"),
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
     )
     for p in candidates:
@@ -71,19 +81,18 @@ def resolve_font(explicit: Path | None) -> Path:
 
 
 def setup_font(path: Path):
-    plt.style.use(ROOT / "assets/publication.mplstyle")
+    plt.style.use(STYLE_PATH)
     font_manager.fontManager.addfont(str(path))
-    prop = font_manager.FontProperties(fname=str(path))
+    chinese_family = font_manager.FontProperties(fname=str(path)).get_name()
+    prop = font_manager.FontProperties(family=["Times New Roman", chinese_family], weight="bold")
     plt.rcParams.update({
-        "font.family": [prop.get_name()],
+        "font.family": ["Times New Roman", chinese_family],
+        "font.weight": "bold",
         "axes.unicode_minus": False,
-        "savefig.facecolor": "white",
-        "font.size": 10,
-        "axes.spines.top": False,
-        "axes.spines.right": False,
-        "axes.grid": False,
-        "axes.axisbelow": True,
-        "grid.alpha": 0.22,
+        "mathtext.fontset": "custom",
+        "mathtext.rm": "Times New Roman:bold",
+        "mathtext.it": "Times New Roman:bold:italic",
+        "mathtext.bf": "Times New Roman:bold",
     })
     return prop, ft2font.FT2Font(str(path))
 
@@ -93,70 +102,73 @@ def read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
-def save_figure(fig, name: str, out_dir: Path, prop, font):
+def save_figure(fig, name: str, out_dir: Path, prop, font, *, dpi: float | None = 300):
     for node in fig.findobj(Text):
         txt = node.get_text()
         if not txt:
             continue
-        for ch in txt:
-            if ord(ch) > 127 and not font.get_char_index(ord(ch)):
-                raise ValueError(f"字体缺少字符 {ch!r}（文本：{txt!r}）")
-        sz, wt = node.get_fontsize(), node.get_fontweight()
-        node.set_fontproperties(prop)
-        node.set_fontsize(sz)
-        node.set_fontweight(wt)
-    fig.savefig(out_dir / f"{name}.png", dpi=320, metadata={"Software": "FTTR CA-SDPS"})
+        if "$" not in txt:
+            txt = re.sub(r"\s*（", " (", txt).replace("）", ")")
+            node.set_text(txt)
+            for ch in txt:
+                if ord(ch) > 127 and not font.get_char_index(ord(ch)):
+                    raise ValueError(f"字体缺少字符 {ch!r}（文本：{txt!r}）")
+            sz = node.get_fontsize()
+            node.set_fontproperties(prop)
+            node.set_fontsize(sz)
+        else:
+            sz = node.get_fontsize()
+            node.set_fontweight("bold")
+            node.set_fontsize(sz)
+    fig.savefig(out_dir / f"{name}.png", dpi=dpi, metadata={"Software": "FTTR CA-SDPS"})
     plt.close(fig)
 
 
+def standalone_panels(count: int, size: tuple[float, float]):
+    """为每项结论创建独立画布，避免结果文件包含拼版子图。"""
+    return [plt.subplots(figsize=size, layout="constrained") for _ in range(count)]
+
+
 def draw_fig1_crossover(s1_seeds: list[dict[str, str]], crossings: list[dict[str, str]]):
-    """图 1：静态功率–吞吐交叉漂移与时延饱和特性（对标文献 [1] Fig. 2）。"""
-    fig, axes = plt.subplots(1, 3, figsize=(15.2, 4.7), layout="constrained")
+    """实验一：分别绘制功率差、时延和交点漂移。"""
+    panels = standalone_panels(3, (6.5, 4.7))
+    axes = [ax for _, ax in panels]
     ax_diff, ax_delay, ax_bar = axes
 
     rf_order = ("clear", "primary", "wide", "secondary", "secondary-per")
     cross_map = {r["rf"]: r for r in crossings}
 
-    # 子图 A：ΔP = P_HCM - P_LCM 随吞吐变化曲线（零线交点即功率交叉点 G*）
+    # 子图 A：由全网格 OLS 模型计算同一吞吐率下的功率差，零线交点为 G*。
     ax_diff.axhline(0.0, color="#333333", linestyle="--", linewidth=1.1)
-    for rf in rf_order:
-        sub = [r for r in s1_seeds if r["rf"] == rf]
-        loads = sorted({int(r["configured_load_mbps"]) for r in sub})
-        lcm_pts, hcm_pts = [], []
-        for ld in loads:
-            l_cells = [r for r in sub if r["policy"] == "always-lcm" and int(r["configured_load_mbps"]) == ld]
-            h_cells = [r for r in sub if r["policy"] == "always-hcm" and int(r["configured_load_mbps"]) == ld]
-            if l_cells and h_cells:
-                gl = mean(float(x["goodput_mbps"]) for x in l_cells)
-                gh = mean(float(x["goodput_mbps"]) for x in h_cells)
-                # 仅在两模式均未严重饱和截流的共同吞吐区间绘制等吞吐差值
-                if abs(gl - gh) <= max(1.5, 0.06 * ld):
-                    pl = mean(float(x["power_w_per_ap"]) for x in l_cells)
-                    ph = mean(float(x["power_w_per_ap"]) for x in h_cells)
-                    lcm_pts.append((0.5 * (gl + gh), ph - pl))
-        if lcm_pts:
-            xs, ys = zip(*lcm_pts)
-            ax_diff.plot(xs, ys, marker="o", markersize=4, linestyle="None",
-                         color=RF_COLORS[rf], label=RF_SHORT_ZH[rf])
+    for i, rf in enumerate(rf_order):
         c_row = cross_map.get(rf)
         if c_row and c_row["crossover_mbps"] != "":
+            lo = float(c_row["common_min_mbps"])
+            hi = float(c_row["common_max_mbps"])
+            xs = [lo + (hi - lo) * j / 100 for j in range(101)]
+            ys = [(float(c_row["hcm_intercept_w"]) - float(c_row["lcm_intercept_w"]))
+                  + (float(c_row["hcm_slope_w_per_mbps"]) - float(c_row["lcm_slope_w_per_mbps"])) * x
+                  for x in xs]
+            ax_diff.plot(xs, ys, color=RF_COLORS[rf], linestyle=("-", "--", "-.", ":", "-")[i],
+                         linewidth=1.8, label=RF_SHORT_ZH[rf])
             cx = float(c_row["crossover_mbps"])
-            ax_diff.scatter([cx], [0.0], color=RF_COLORS[rf], s=55, zorder=6, edgecolor="white", linewidth=1.0)
+            ax_diff.scatter([cx], [0.0], marker=("o", "s", "^", "D", "P")[i],
+                            color=RF_COLORS[rf], s=48, zorder=6, edgecolor="white", linewidth=0.8)
 
-    ax_diff.axvline(31.0, color="#d95f02", linestyle=":", linewidth=1.3, label="固定门限 (31 Mb/s)")
-    ax_diff.set_title("(a) 两档稳态平均功率差 P_HCM - P_LCM", fontweight="bold")
+    ax_diff.axvline(26.0, color="#303030", linestyle=":", linewidth=1.1, label="固定门限 (26 Mb/s)")
+    ax_diff.set_title("(a) 全网格线性拟合的等吞吐功率差", fontweight="bold")
     ax_diff.set_xlabel("有效成功吞吐量 Goodput（Mb/s）")
     ax_diff.set_ylabel("平均功率差 P_HCM - P_LCM（W）")
     ax_diff.legend(loc="upper right", fontsize=8.5, frameon=True)
 
-    # 子图 B：平均端到端报文时延随成功吞吐量变化（展示慢档饱和截流点移动与次信道误包时延）
+    # 子图 B：只取 1500 B 子网格，避免把不同包长的时延误连成一条曲线。
     for rf in ("clear", "primary", "secondary-per"):
-        sub = [r for r in s1_seeds if r["rf"] == rf]
-        loads = sorted({int(r["configured_load_mbps"]) for r in sub})
+        sub = [r for r in s1_seeds if r["rf"] == rf and int(r["packet_bytes"]) == 1500]
+        intervals = sorted({int(r["interval_us"]) for r in sub})
         for pol, ls, tag in (("always-lcm", "-", "LCM"), ("always-hcm", "--", "HCM")):
             pts = []
-            for ld in loads:
-                cells = [r for r in sub if r["policy"] == pol and int(r["configured_load_mbps"]) == ld]
+            for interval in intervals:
+                cells = [r for r in sub if r["policy"] == pol and int(r["interval_us"]) == interval]
                 if cells:
                     pts.append((mean(float(x["goodput_mbps"]) for x in cells),
                                 mean(float(x["mean_delay_ms"]) for x in cells)))
@@ -165,7 +177,7 @@ def draw_fig1_crossover(s1_seeds: list[dict[str, str]], crossings: list[dict[str
                 ax_delay.plot(xs, ys, linestyle=ls, linewidth=1.7, color=RF_COLORS[rf],
                               label=f"{RF_SHORT_ZH[rf]}-{tag}")
     ax_delay.set_yscale("log")
-    ax_delay.set_title("(b) 端到端平均时延–吞吐饱和曲线", fontweight="bold")
+    ax_delay.set_title("(b) 1500 B 子网格：平均时延–吞吐曲线", fontweight="bold")
     ax_delay.set_xlabel("有效成功吞吐量 Goodput（Mb/s）")
     ax_delay.set_ylabel("端到端平均报文时延（ms，对数坐标）")
     ax_delay.legend(loc="upper left", fontsize=8, ncols=2, frameon=True)
@@ -180,8 +192,8 @@ def draw_fig1_crossover(s1_seeds: list[dict[str, str]], crossings: list[dict[str
 
     ypos = list(range(len(bar_rfs)))
     ax_bar.barh(ypos, vals, xerr=[err_lo, err_hi], height=0.52, color=colors, alpha=0.9, capsize=4)
-    for y, v in zip(ypos, vals):
-        ax_bar.text(v + 0.8, y, f"{v:.2f} Mb/s", va="center", fontsize=9, fontweight="bold")
+    for y, v, hi in zip(ypos, vals, err_hi):
+        ax_bar.text(v + hi + 0.8, y, f"{v:.2f} Mb/s", va="center", fontsize=9, fontweight="bold")
     ax_bar.axvline(vals[0], color="#2b2d42", linestyle="--", linewidth=1.0, alpha=0.6)
     ax_bar.set_yticks(ypos, labels)
     ax_bar.invert_yaxis()
@@ -189,13 +201,14 @@ def draw_fig1_crossover(s1_seeds: list[dict[str, str]], crossings: list[dict[str
     ax_bar.set_title("(c) 仿真静态能耗交叉点 G* 双向漂移", fontweight="bold")
     ax_bar.set_xlabel("能耗交叉点吞吐率 G*（Mb/s）")
 
-    fig.suptitle("实验一：无线信道干扰下 AP 静态能耗交叉点双向漂移仿真", fontsize=14, fontweight="bold")
-    return fig
+    return panels
 
 
 def draw_fig2_interference(summary: list[dict[str, str]]):
-    """图 2：实验二干扰占空比与隐蔽次信道误包下的三大核心指标对比。"""
-    fig, axes = plt.subplots(2, 3, figsize=(15.2, 8.2), layout="constrained")
+    """实验二：六项指标各输出一张图。"""
+    panels = standalone_panels(6, (6.5, 4.7))
+    flat_axes = [ax for _, ax in panels]
+    axes = [flat_axes[:3], flat_axes[3:]]
     pols = ("always-lcm", "always-hcm", "fixed-threshold", "hysteresis", "ca-sdps")
 
     # 第一行：24 Mb/s（交叉点左移敏感区）下次信道强 CCA 占空比 0% -> 50% 演化曲线
@@ -259,14 +272,15 @@ def draw_fig2_interference(summary: list[dict[str, str]]):
             ax.set_yscale("log")
             ax.set_ylabel("端到端平均报文时延（ms，对数）")
 
-    axes[0][1].legend(loc="upper center", bbox_to_anchor=(0.5, 1.24), ncols=5, frameon=False, fontsize=9.5)
-    fig.suptitle("实验二：不同干扰频段、占空比与隐蔽次信道误包下的三大核心指标对比", fontsize=14, fontweight="bold")
-    return fig
+    for ax in flat_axes:
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.23), ncols=3, fontsize=7.5)
+    return panels
 
 
 def draw_fig3_ablation(summary: list[dict[str, str]]):
-    """图 3：实验三动态波动流量与三模块正交消融实验（三大核心指标）。"""
-    fig, axes = plt.subplots(1, 3, figsize=(15.4, 5.0), layout="constrained")
+    """实验三：能耗、吞吐和时延分别出图。"""
+    panels = standalone_panels(3, (6.8, 4.8))
+    axes = [ax for _, ax in panels]
     scenarios = (
         ("dyn-step-sec-cca", "阶梯流\n次CCA 35%"),
         ("dyn-step-sec-per", "阶梯流\n次隐蔽误包"),
@@ -298,14 +312,15 @@ def draw_fig3_ablation(summary: list[dict[str, str]]):
         if field == "mean_delay_ms_mean":
             ax.set_yscale("log")
 
-    axes[1].legend(loc="upper center", bbox_to_anchor=(0.5, 1.25), ncols=3, frameon=False, fontsize=9)
-    fig.suptitle("实验三：动态波动流量与核心模块正交消融实验（三核心指标）", fontsize=14, fontweight="bold")
-    return fig
+    for ax in axes:
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.25), ncols=3, fontsize=7.4)
+    return panels
 
 
 def draw_fig4_joint(summary: list[dict[str, str]]):
-    """图 4：实验四多 SFU FTTR 光无线联合验证（10G/2.5G PON + GIANT DBA）与功率参数敏感性。"""
-    fig, axes = plt.subplots(1, 3, figsize=(16.2, 5.2), layout="constrained")
+    """实验四：全网能耗、吞吐和时延分别出图。"""
+    panels = standalone_panels(3, (7.0, 4.9))
+    axes = [ax for _, ax in panels]
     scenarios = (
         ("joint-2sfu-55-cca", "2SFU-55M\nCCA(12V)"),
         ("joint-4sfu-55-cca", "4SFU-55M\nCCA(12V)"),
@@ -340,9 +355,9 @@ def draw_fig4_joint(summary: list[dict[str, str]]):
         if field == "mean_delay_ms_mean":
             ax.set_yscale("log")
 
-    axes[1].legend(loc="upper center", bbox_to_anchor=(0.5, 1.23), ncols=5, frameon=False, fontsize=9.5)
-    fig.suptitle("实验四：多 SFU FTTR 光无线联合验证与射频功率参数敏感性分析", fontsize=14, fontweight="bold")
-    return fig
+    for ax in axes:
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.23), ncols=3, fontsize=7.5)
+    return panels
 
 
 def draw_fig5_paper_crossover(
@@ -350,9 +365,9 @@ def draw_fig5_paper_crossover(
     p_fits: list[dict[str, str]],
     p_sizes: list[dict[str, str]],
 ):
-    """图 5：论文 Fig. 2(a) 静态功率交叉复现主结果与多场景交叉点对比（简洁版）。"""
-    fig, (ax_main, ax_cmp) = plt.subplots(1, 2, figsize=(14.4, 5.4),
-                                          layout="constrained", gridspec_kw={"width_ratios": [1.18, 1.0]})
+    """论文交点复现：主结果和敏感性对比分别出图。"""
+    panels = standalone_panels(2, (7.2, 5.1))
+    ax_main, ax_cmp = [ax for _, ax in panels]
     fit_index = {(r["config_variant"], r["fit_scope"]): r for r in p_fits}
     variant = "ba24-mpdu8-poisson"
 
@@ -453,16 +468,13 @@ def draw_fig5_paper_crossover(
     ax_cmp.set_title("(b) 各场景交叉点对比（误差棒 = 95% Bootstrap CI）", fontweight="bold")
     ax_cmp.legend(loc="lower right", fontsize=8.5, frameon=True)
 
-    fig.suptitle("论文 Fig. 2(a) 静态功率交叉复现：多包长 + 泊松到达贴合实际流量（HE SU 500 ms）",
-                 fontsize=14, fontweight="bold")
-    return fig
+    return panels
 
 
 def draw_fig6_joint_ac_tcont(ac_summary: list[dict[str, str]]):
-    """图 6：FTTR 光无线联合场景下 VO/VI/BE/BK 四类业务与光侧 T-CONT 1–4 端到端时延拆解。"""
-    fig, axes = plt.subplots(2, 2, figsize=(15.0, 9.0), layout="constrained")
-    ax_mix, ax_cca = axes[0]
-    ax_ul, ax_dir = axes[1]
+    """光无线四类业务：两类场景、上行拆解和分向时延分别出图。"""
+    panels = standalone_panels(4, (7.0, 5.0))
+    ax_mix, ax_cca, ax_ul, ax_dir = [ax for _, ax in panels]
 
     acs = ("VO", "VI", "BE", "BK")
     xlabels = [f"{ac}\n(T-CONT {i})" for i, ac in enumerate(acs, 1)]
@@ -491,7 +503,7 @@ def draw_fig6_joint_ac_tcont(ac_summary: list[dict[str, str]]):
             ax.legend(loc="upper left", fontsize=8.4, ncols=2, frameon=True)
 
     plot_both_bars(ax_mix, "joint-4sfu-38-mixed", "(a) 4-SFU 五阶段复合干扰（38M/AP）：四类业务双向端到端时延", True)
-    plot_both_bars(ax_cca, "joint-4sfu-55-cca", "(b) 4-SFU 五阶段强 CCA 干扰（55M/AP）：四类业务双向端到端时延", False)
+    plot_both_bars(ax_cca, "joint-4sfu-55-cca", "(b) 4-SFU 五阶段强 CCA 干扰（55M/AP）：四类业务双向端到端时延", True)
 
     # 子图 (c)：上行 UL 时延拆解为“无线 EDCA 段（实色）”+“光侧 T-CONT 1–4 DBA 段（斜纹叠加）”
     ul_pols = ("always-lcm", "fixed-threshold", "hysteresis", "ca-sdps")
@@ -537,8 +549,7 @@ def draw_fig6_joint_ac_tcont(ac_summary: list[dict[str, str]]):
     ax_dir.set_title("(d) 4-SFU 复合干扰：下行 DL 与上行 UL 分向时延对比", fontweight="bold")
     ax_dir.legend(loc="upper left", fontsize=8.0, ncols=2, frameon=True)
 
-    fig.suptitle("FTTR 光无线联合场景：VO/VI/BE/BK 四类业务与光侧 T-CONT 1-4 端到端时延评估", fontsize=14, fontweight="bold")
-    return fig
+    return panels
 
 
 def main():
@@ -550,30 +561,40 @@ def main():
     prop, font = setup_font(resolve_font(args.font))
     data = args.data / "csv"
     figures = []
+    def add_panels(names, panels):
+        assert len(names) == len(panels)
+        for name, (fig, ax) in zip(names, panels):
+            ax.set_title(re.sub(r"^\([a-f]\)\s*", "", ax.get_title()), fontweight="bold")
+            figures.append((name, fig))
+
     crossing_table = data / "suite1-crossings.csv"
     if crossing_table.is_file():
         seeds = read_csv(data / "suite1-crossover-seeds.csv")
-        figures.append(("01-static-crossover-drift", draw_fig1_crossover(seeds, read_csv(crossing_table))))
+        add_panels(("01-power-difference", "01-delay-1500b", "01-crossover-shift"),
+                   draw_fig1_crossover(seeds, read_csv(crossing_table)))
     summary_table = data / "ca-sdps-summary.csv"
     if summary_table.is_file():
         summary = read_csv(summary_table)
         suites = {row["suite"] for row in summary}
-        for suite, name, draw in (
-            ("02-interference", "02-interference-three-metrics", draw_fig2_interference),
-            ("03-ablation", "03-dynamic-and-ablation", draw_fig3_ablation),
-            ("04-joint", "04-fttr-joint-and-sensitivity", draw_fig4_joint),
+        for suite, names, draw in (
+            ("02-interference", ("02-duty-energy", "02-duty-goodput", "02-duty-delay",
+                                 "02-case-energy", "02-case-goodput", "02-case-delay"), draw_fig2_interference),
+            ("03-ablation", ("03-ablation-energy", "03-ablation-goodput", "03-ablation-delay"), draw_fig3_ablation),
+            ("04-joint", ("04-joint-energy", "04-joint-goodput", "04-joint-delay"), draw_fig4_joint),
         ):
             if suite in suites:
-                figures.append((name, draw(summary)))
+                add_panels(names, draw(summary))
     paper_fit_table = data / "paper-crossover-fits.csv"
     if paper_fit_table.is_file():
         p_seeds = read_csv(data / "paper-crossover-seeds.csv")
         p_fits = read_csv(paper_fit_table)
         p_sizes = read_csv(data / "paper-crossover-by-size.csv")
-        figures.append(("05-paper-crossover-replication", draw_fig5_paper_crossover(p_seeds, p_fits, p_sizes)))
+        add_panels(("05-paper-power-fit", "05-paper-variant-crossings"),
+                   draw_fig5_paper_crossover(p_seeds, p_fits, p_sizes))
     joint_ac_table = data / "joint-ac-tcont-summary.csv"
     if joint_ac_table.is_file():
-        figures.append(("06-joint-ac-tcont-delays", draw_fig6_joint_ac_tcont(read_csv(joint_ac_table))))
+        add_panels(("06-mixed-ac-delay", "06-cca-ac-delay", "06-uplink-delay-parts", "06-dl-ul-delay"),
+                   draw_fig6_joint_ac_tcont(read_csv(joint_ac_table)))
     if not figures:
         parser.error(f"No CA-SDPS result tables to plot in {args.data}")
     fig_dir = args.data / "figure"

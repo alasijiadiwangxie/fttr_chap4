@@ -28,6 +28,7 @@ from ca_sdps_design import (
     HCM,
     HYST,
     LCM,
+    PAPER_INTERVAL_US,
     PAPER_PACKET_BYTES,
     PAPER_VARIANTS,
     POWERS,
@@ -37,6 +38,7 @@ from ca_sdps_design import (
     interference_pulses,
     packet_fixture,
 )
+from ca_sdps_timeline import audit_timeline
 from pon_experiment_io import ROOT, create_experiment_directory, require, write_csv
 from run_b4_ap_switch import STATES, by_summary, trace_durations, watts_times_ns
 from verify_c1_ap_observation import time_ns, write_properties
@@ -91,7 +93,8 @@ PAIRED_COLUMNS = (
 CROSSING_COLUMNS = (
     "rf", "rf_label_zh", "common_min_mbps", "common_max_mbps", "lcm_max_goodput_mbps", "hcm_max_goodput_mbps",
     "crossover_mbps", "bootstrap_ci95_low", "bootstrap_ci95_high", "crossover_shift_mbps",
-    "smallest_hcm_minus_lcm_w", "largest_hcm_minus_lcm_w",
+    "lcm_intercept_w", "lcm_slope_w_per_mbps", "lcm_r2",
+    "hcm_intercept_w", "hcm_slope_w_per_mbps", "hcm_r2", "supported_in_common_range",
 )
 
 PAPER_SEED_COLUMNS = (
@@ -175,14 +178,15 @@ def retains_service(subject: dict, baseline: dict) -> bool:
             and subject["goodput_mbps"] >= 0.99 * baseline["goodput_mbps"])
 
 
-def compile_trace_runner(jar: Path, work: Path) -> list[str]:
+def compile_trace_runner(jar: Path, work: Path, *, observations: bool = False) -> list[str]:
     classes = work / "classes"
     classes.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         ["javac", "-encoding", "UTF-8", "-cp", str(jar), "-d", str(classes), str(ROOT / "tools/java/CaTrace.java")],
         check=True,
     )
-    return ["java", "-Xmx1024m", "-cp", os.pathsep.join((str(jar), str(classes))), "CaTrace"]
+    command = ["java", "-Xmx1024m", "-cp", os.pathsep.join((str(jar), str(classes))), "CaTrace"]
+    return command + ["--observe"] if observations else command
 
 
 def account_energy(name: str, rows: list[dict[str, str]], initial: dict[str, str], end_ns: int,
@@ -265,6 +269,9 @@ def evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str],
     items, command, work_root = batch_spec
     signature = (repr(items).encode() + Path(__file__).read_bytes()
                  + (ROOT / "tools/ca_sdps_design.py").read_bytes()
+                 + (ROOT / "tools/ca_sdps_timeline.py").read_bytes()
+                 + (ROOT / "tools/java/CaTrace.java").read_bytes()
+                 + repr(command[4:]).encode()
                  + Path(command[3].split(os.pathsep)[0]).read_bytes())
     cache = work_root / "verified-batches" / (sha256(signature).hexdigest() + ".json")
     if cache.is_file():
@@ -466,7 +473,7 @@ def _evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str]
             "input_sha256": input_sha,
             "rf_sha256": rf_sha,
         }
-        if scenario.suite == "05-paper-crossover":
+        if scenario.suite in ("01-crossover", "05-paper-crossover"):
             total_ns = end_ns * scenario.sfus
             row_out.update({
                 "config_variant": scenario.config_variant,
@@ -481,6 +488,10 @@ def _evaluate_batch(batch_spec: tuple[list[tuple[Scenario, int, str]], list[str]
                 "tx_pct": round(100.0 * int(energy["tx_ns"]) / total_ns, 4),
                 "rx_pct": round(100.0 * int(energy["rx_ns"]) / total_ns, 4),
             })
+        if scenario.collect_timeline:
+            require(scenario.sfus == 1 and scenario.uplink_share == 0, f"{run_id}: timeline requires single-AP DL")
+            row_out.update(audit_timeline(rows, row_out, packets, delivery, drops, initial["1"],
+                                          switches["1"], int(settings["wifi.ap.control.period.us"]) * 1_000))
         if scenario.suite == "04-joint" and scenario.uplink_share > 0:
             sfu_arrivals = {r["packet_id"]: time_ns(r) for r in events(rows, "ARRIVAL") if r.get("node") == "SFU"}
             tcont_enqueues = {r["packet_id"]: int(r["time_ns"]) for r in events(rows, "TCONT_ENQUEUE")}
@@ -569,21 +580,23 @@ def _find_crossover(lcm_curve: list[tuple[float, float]], hcm_curve: list[tuple[
 
 
 def build_suite1_crossover(rows: list[dict]) -> tuple[list[dict], list[dict]]:
-    """从当前模型重跑的五类干扰数据计算交叉点及 Bootstrap CI。"""
-    suite1_rows: list[dict] = []
-    for r in rows:
-        suite1_rows.append({
-            "rf": r["rf"],
-            "configured_load_mbps": int(r["configured_load_per_ap_mbps"]),
-            "seed": int(r["seed"]),
-            "policy": r["policy"],
-            "power_w_per_ap": r["power_w_per_ap"],
-            "complete_energy_j": r["complete_energy_j"],
-            "goodput_mbps": r["goodput_mbps"],
-            "mean_delay_ms": r["mean_delay_ms"],
-            "dl_mean_mpdus_per_ppdu": r["dl_mean_mpdus_per_ppdu"],
-            "final_success_pct": r["final_success_pct"],
-        })
+    """按分包长泊松网格的全点 OLS 口径计算干扰交点。"""
+    suite1_rows = [{
+        "rf": r["rf"],
+        "packet_bytes": int(r["packet_bytes"]),
+        "interval_us": int(r["interval_us"]),
+        "configured_load_mbps": float(r["configured_load_per_ap_mbps"]),
+        "seed": int(r["seed"]),
+        "policy": r["policy"],
+        "power_w_per_ap": float(r["power_w_per_ap"]),
+        "complete_energy_j": float(r["complete_energy_j"]),
+        "goodput_mbps": float(r["goodput_mbps"]),
+        "mean_delay_ms": float(r["mean_delay_ms"]),
+        "dl_mean_mpdus_per_ppdu": float(r["dl_mean_mpdus_per_ppdu"]),
+        "final_success_pct": float(r["final_success_pct"]),
+        "input_sha256": r["input_sha256"],
+        "rf_sha256": r["rf_sha256"],
+    } for r in rows]
 
     rf_labels = {
         "clear": "无干扰（基线）",
@@ -592,66 +605,68 @@ def build_suite1_crossover(rows: list[dict]) -> tuple[list[dict], list[dict]]:
         "secondary": "次信道强干扰（CCA 35%）",
         "secondary-per": "次信道隐蔽误包（STA 低 SINR）",
     }
-    crossings: list[dict] = []
+    crossings = []
     clear_cross_val = None
-
     for rf_key in ("clear", "primary", "wide", "secondary", "secondary-per"):
         sub = [r for r in suite1_rows if r["rf"] == rf_key]
         if not sub:
             continue
-        loads = sorted({r["configured_load_mbps"] for r in sub})
+        paired: dict[tuple[int, int, int], dict[str, dict]] = defaultdict(dict)
+        by_grid: dict[tuple[int, int], list[dict]] = defaultdict(list)
+        for r in sub:
+            cell = (r["packet_bytes"], r["interval_us"], r["seed"])
+            require(r["policy"] not in paired[cell], f"Duplicate crossover cell {rf_key}/{cell}")
+            paired[cell][r["policy"]] = r
+            by_grid[cell[:2]].append(r)
+        for cell, pol_map in paired.items():
+            require(set(pol_map) == {LCM, HCM} and pol_map[LCM]["input_sha256"] == pol_map[HCM]["input_sha256"]
+                    and pol_map[LCM]["rf_sha256"] == pol_map[HCM]["rf_sha256"],
+                    f"Unpaired crossover cell {rf_key}/{cell}")
+        grid_keys = sorted(by_grid)
+        require(len(grid_keys) == len(PAPER_PACKET_BYTES) * len(PAPER_INTERVAL_US),
+                f"Incomplete crossover grid for {rf_key}")
 
-        def curve_for(pol: str, seed_weights: dict[int, int] | None = None) -> list[tuple[float, float]]:
-            pts = []
-            for ld in loads:
-                cells = [r for r in sub if r["policy"] == pol and r["configured_load_mbps"] == ld]
-                if not cells:
-                    continue
-                if seed_weights is None:
-                    gx = mean(c["goodput_mbps"] for c in cells)
-                    py = mean(c["power_w_per_ap"] for c in cells)
-                else:
-                    total_w = sum(seed_weights.get(c["seed"], 0) for c in cells)
-                    gx = sum(c["goodput_mbps"] * seed_weights.get(c["seed"], 0) for c in cells) / total_w
-                    py = sum(c["power_w_per_ap"] * seed_weights.get(c["seed"], 0) for c in cells) / total_w
-                pts.append((gx, py))
-            return sorted(pts)
+        def points(items: list[dict], policy: str) -> list[tuple[float, float]]:
+            return [(r["goodput_mbps"], r["power_w_per_ap"]) for r in items if r["policy"] == policy]
 
-        lcm_c = curve_for(LCM)
-        hcm_c = curve_for(HCM)
-        cross, low, high, min_diff, max_diff = _find_crossover(lcm_c, hcm_c)
+        lcm_pts, hcm_pts = points(sub, LCM), points(sub, HCM)
+        cross, lcm_fit, hcm_fit = _ols_intersection(lcm_pts, hcm_pts)
+        require(lcm_fit is not None and hcm_fit is not None and cross is not None,
+                f"No OLS crossover for {rf_key}")
+        low = max(min(x for x, _ in lcm_pts), min(x for x, _ in hcm_pts))
+        high = min(max(x for x, _ in lcm_pts), max(x for x, _ in hcm_pts))
         if rf_key == "clear":
             clear_cross_val = cross
-
-        # 1000 次配对种子重采样 Bootstrap 95% 置信区间
-        rng = Random(f"ca-sdps-bootstrap:{rf_key}")
-        boot_vals: list[float] = []
-        seeds_present = sorted({r["seed"] for r in sub})
+        # 与论文交点复现一致：整群重抽 (包长, 间隔) 网格，保留该格的所有种子与两策略。
+        rng = Random(f"paper-bootstrap:{rf_key}:all_points")
+        boot_vals = []
         for _ in range(1_000):
-            picks = [rng.choice(seeds_present) for _ in seeds_present]
-            weights = {s: picks.count(s) for s in seeds_present}
-            bc, *_ = _find_crossover(curve_for(LCM, weights), curve_for(HCM, weights))
+            picked = [r for _ in grid_keys for r in by_grid[rng.choice(grid_keys)]]
+            bc, _, _ = _ols_intersection(points(picked, LCM), points(picked, HCM))
             if bc is not None:
                 boot_vals.append(bc)
         boot_vals.sort()
         ci_lo = boot_vals[int(0.025 * len(boot_vals))] if boot_vals else None
         ci_hi = boot_vals[int(0.975 * len(boot_vals))] if boot_vals else None
-
         crossings.append({
             "rf": rf_key,
             "rf_label_zh": rf_labels[rf_key],
             "common_min_mbps": round(low, 4),
             "common_max_mbps": round(high, 4),
-            "lcm_max_goodput_mbps": round(max(x for x, _ in lcm_c), 4),
-            "hcm_max_goodput_mbps": round(max(x for x, _ in hcm_c), 4),
-            "crossover_mbps": round(cross, 4) if cross is not None else "",
+            "lcm_max_goodput_mbps": round(max(x for x, _ in lcm_pts), 4),
+            "hcm_max_goodput_mbps": round(max(x for x, _ in hcm_pts), 4),
+            "crossover_mbps": round(cross, 4),
             "bootstrap_ci95_low": round(ci_lo, 4) if ci_lo is not None else "",
             "bootstrap_ci95_high": round(ci_hi, 4) if ci_hi is not None else "",
             "crossover_shift_mbps": round(cross - clear_cross_val, 4) if (cross is not None and clear_cross_val is not None) else "",
-            "smallest_hcm_minus_lcm_w": round(min_diff, 6),
-            "largest_hcm_minus_lcm_w": round(max_diff, 6),
+            "lcm_intercept_w": round(lcm_fit[0], 6),
+            "lcm_slope_w_per_mbps": round(lcm_fit[1], 6),
+            "lcm_r2": round(lcm_fit[2], 6),
+            "hcm_intercept_w": round(hcm_fit[0], 6),
+            "hcm_slope_w_per_mbps": round(hcm_fit[1], 6),
+            "hcm_r2": round(hcm_fit[2], 6),
+            "supported_in_common_range": low <= cross <= high,
         })
-
     return suite1_rows, crossings
 
 

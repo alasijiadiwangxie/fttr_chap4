@@ -73,9 +73,9 @@ AC_MIX = (
 )
 
 # 标定冻结门限
-FROZEN_FIXED_MBPS = 31
-FROZEN_HYST_LOWER_MBPS = 21
-FROZEN_HYST_UPPER_MBPS = 33
+FROZEN_FIXED_MBPS = 26
+FROZEN_HYST_LOWER_MBPS = 20
+FROZEN_HYST_UPPER_MBPS = 32
 
 # 实验一补充次信道隐蔽误包静态扫描负载点（Mbps）
 SEC_PER_CROSS_LOADS = (5, 10, 15, 18, 20, 22, 25, 28, 31, 34, 37, 40, 45, 50, 55, 60, 65, 70, 80, 90)
@@ -125,10 +125,12 @@ class Scenario:
     packet_bytes: int = 1_500
     interval_us: int = 0
     ack_rate_mbps: int = 24
+    ampdu_enabled: bool = True
     ampdu_max_mpdus: int = 8
     ampdu_max_bytes: int = 65_535
     config_variant: str = "ba24-mpdu8"
     drain_guard_us: int = DRAIN_GUARD_US
+    collect_timeline: bool = False
 
     @property
     def associations(self) -> tuple[int, ...]:
@@ -170,26 +172,29 @@ def build_scenarios(selected_suite: str = "all") -> list[Scenario]:
     """构造四组递进实验的全部场景列表。"""
     scenarios: list[Scenario] = []
 
-    # 1. 全部频段在当前模型和同一统计口径下重新运行，不混用历史基线。
+    # 1. 与论文交点主配置一致：逐包长泊松扫描，五类干扰统一使用同一网格。
     if selected_suite in ("all", "01-crossover"):
         for band in ("clear", "primary", "wide", "secondary", "secondary-per"):
             duty = 0 if band == "clear" else 100 if band == "secondary-per" else 35
             intensity = "hidden-mod" if band == "secondary-per" else "strong"
-            for load in SEC_PER_CROSS_LOADS:
-                scenarios.append(Scenario(
-                    suite="01-crossover",
-                    name=f"cross-{band}-{load:03d}",
-                    per_ap_mbps=load,
-                    stas_per_sfu=1,
-                    pure_be=True,
-                    traffic_key=f"e5-cross-{load}",
-                    rf=band,
-                    duty=duty,
-                    intensity=intensity,
-                    power="paper",
-                    policies=STATIC_POLICIES,
-                    rf_stages=static_rf(band, duty, intensity),
-                ))
+            for pkt_bytes in PAPER_PACKET_BYTES:
+                for ipi_us in PAPER_INTERVAL_US:
+                    scenarios.append(Scenario(
+                        suite="01-crossover",
+                        name=f"cross-{band}-b{pkt_bytes:04d}-i{ipi_us:03d}",
+                        per_ap_mbps=round(pkt_bytes * 8.0 / ipi_us, 6),
+                        stas_per_sfu=1,
+                        pure_be=True,
+                        traffic_key=f"paper-poisson-b{pkt_bytes:04d}-i{ipi_us:03d}",
+                        rf=band,
+                        duty=duty,
+                        intensity=intensity,
+                        power="paper",
+                        policies=STATIC_POLICIES,
+                        rf_stages=static_rf(band, duty, intensity),
+                        packet_bytes=pkt_bytes,
+                        interval_us=ipi_us,
+                    ))
 
     # 2. 实验二：不同干扰频段、占空比、强度及隐蔽次信道误包下的在线对比
     if selected_suite in ("all", "02-interference"):
@@ -578,7 +583,7 @@ def build_properties(scenario: Scenario, seed: int, policy: str,
         "wifi.mac.retry.max": "2",
         "wifi.mac.edca.seed": str(seed),
         "wifi.mac.edca.BE.aifsn": "3",
-        "wifi.mac.ampdu.enabled": "true",
+        "wifi.mac.ampdu.enabled": str(scenario.ampdu_enabled).lower(),
         "wifi.mac.ampdu.max-mpdus": str(scenario.ampdu_max_mpdus),
         # 状态统计、能耗与模式切换硬件开销
         "wifi.ap.activity.enabled": "true",

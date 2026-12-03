@@ -33,12 +33,14 @@ public final class CaTrace {
     private CaTrace() { }
 
     public static void main(String[] args) throws Exception {
-        if (args.length == 0 || args.length % 2 != 0) {
-            throw new IllegalArgumentException("CaTrace CONFIG TRACE [CONFIG TRACE ...]");
+        boolean observations = args.length > 0 && args[0].equals("--observe");
+        int firstConfig = observations ? 1 : 0;
+        if (args.length == firstConfig || (args.length - firstConfig) % 2 != 0) {
+            throw new IllegalArgumentException("CaTrace [--observe] CONFIG TRACE [CONFIG TRACE ...]");
         }
-        for (int i = 0; i < args.length; i += 2) {
+        for (int i = firstConfig; i < args.length; i += 2) {
             Path config = Path.of(args[i]);
-            try (SelectedTrace trace = new SelectedTrace(Path.of(args[i + 1]))) {
+            try (SelectedTrace trace = new SelectedTrace(Path.of(args[i + 1]), observations)) {
                 Simulator.run(ConfigLoader.load(config), new TraceLogger(trace));
                 trace.finish();
                 if (trace.checkError()) {
@@ -52,12 +54,14 @@ public final class CaTrace {
         private final Map<String, String> eventNames = new HashMap<>();
         private final Map<String, Integer> eventPositions = new HashMap<>();
         private final Map<String, Boolean> summaryFormats = new HashMap<>();
+        private final boolean observations;
         private long frames, previousFrame = -1, grants, received, ended, settled, budgetBytes, actualBytes, unusedBytes;
         private long reservationsNs, actualNs, decodeFailures, decoded, collisionFailures, retries;
         private long lastSlotEnd = -1;
 
-        SelectedTrace(Path output) throws Exception {
+        SelectedTrace(Path output, boolean observations) throws Exception {
             super(new BufferedOutputStream(Files.newOutputStream(output), 64 * 1024), false, StandardCharsets.UTF_8);
+            this.observations = observations;
         }
 
         @Override
@@ -118,7 +122,8 @@ public final class CaTrace {
             if (format.startsWith("summary=PON_DBA_EXECUTION ")) {
                 actualNs = number(args, 5);
             }
-            if (EVENTS.contains(event) || summaryFormats.computeIfAbsent(format, key ->
+            if (EVENTS.contains(event) || (observations && event.equals("WIFI_AP_OBSERVATION"))
+                    || summaryFormats.computeIfAbsent(format, key ->
                     SUMMARIES.contains(field(key, "summary=")) || key.contains("simulation_end_us="))) {
                 super.printf(locale, format, args);
             }
